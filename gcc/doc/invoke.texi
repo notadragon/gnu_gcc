@@ -3482,7 +3482,10 @@ C it enables contracts for C and the options below that apply to C
 also enable @option{-fcontracts}, in any C++ dialect.
 @opindex fcontracts-p3097
 @opindex fno-contracts-p3097
+@opindex fcontracts-p3290
+@opindex fno-contracts-p3290
 @item -fcontracts-p3097
+@itemx -fcontracts-p3290
 P3097 is enabled in C++29: @option{-std=c++2d}, @option{-std=gnu++2d}
 and later standards enable @option{-fcontracts-p3097} unless contracts
 are disabled; @option{-fno-contracts-p3097} turns it off.  Before C++29
