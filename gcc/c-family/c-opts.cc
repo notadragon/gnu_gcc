@@ -1278,6 +1278,14 @@ c_common_post_options (const char **pfilename)
   SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 		       flag_range_for_ext_temps, cxx_dialect >= cxx23);
 
+  /* P4451 is part of C++26, so C++26 mode enables -fcontracts-p4451 too,
+     unless it was given, and unless -fno-contracts turned contracts off.
+     Only the language mode does this: before C++26 no contracts option but
+     -fcontracts-p4451 itself (and the options implying it) turns it on.  */
+  if (cxx_dialect >= cxx26 && flag_contracts)
+    SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+			 flag_contracts_p4451, true);
+
   /* Contracts are in C++26.  Keep lang_specific_driver in sync.  */
   SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 		       flag_contracts, cxx_dialect >= cxx26);

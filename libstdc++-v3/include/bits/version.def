@@ -2483,6 +2483,17 @@ ftms = {
 // whose own FTM is cxxmin = 20.
 ftms = {
   name = contracts;
+  // P4451 raises the value to P4451R2's 202611, a concrete value in that
+  // paper's wording (not a private date); __gcc_contracts_p4451 (Clang's
+  // __clang_contracts_p4451) is the compiler's signal, as other papers may
+  // raise __cpp_contracts too.
+  values = {
+    v = 202611;
+    cxxmin = 20;
+    extra_cond = "__cpp_contracts >= 202502L "
+    "&& (defined(__gcc_contracts_p4451) "
+    "|| defined(__clang_contracts_p4451))";
+  };
   values = {
     v = 202502;
     cxxmin = 20;

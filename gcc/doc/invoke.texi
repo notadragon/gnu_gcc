@@ -3429,6 +3429,33 @@ which are otherwise enabled by default when the contracts feature is active.
 
 The variable @var{mode} has the values '@code{on}' and '@code{off}'.
 
+@opindex fcontracts-p4451
+@opindex fno-contracts-p4451
+@item -fcontracts-p4451
+Under @option{-fcontracts-p4451}, an assertion-control-specifier
+@code{<@var{id-expression}>} after @code{pre}, @code{post} or
+@code{contract_assert} makes the assertion a terminating contract
+assertion: it allows the terminating semantics, @code{enforce} and
+@code{quick_enforce}, so a selected @code{ignore} or @code{observe}
+becomes @code{enforce}.
+Whether a variable's initializer is a constant expression is still decided
+as if with @code{ignore}.  The @var{id-expression} must not be dependent,
+and ordinary name lookup for it must find the declaration of
+@code{std::contracts::controls::enforced} from @code{<contracts>} or the
+@code{std} module: @code{std::contracts::controls::enforced}, a name
+through a namespace alias, or an unqualified @code{enforced} found
+through a using-directive or using-declaration; an unqualified
+@code{enforced} that lookup does not resolve to it, including one that
+finds nothing, is an error.  For a member function the lookup is done with
+the class complete.  Two declarations of a function must agree on which of
+its contract assertions are terminating.
+Without @option{-fcontracts-p4451} the specifier is an error.
+P4451 is part of C++26, so @option{-std=c++26}, @option{-std=gnu++26}
+and later standards enable @option{-fcontracts-p4451} unless contracts
+are disabled; @option{-fno-contracts-p4451} turns it off.  Before C++26
+it is enabled only by @option{-fcontracts-p4451} itself and the options
+that imply it, not by @option{-fcontracts}.
+
 @opindex fcoroutines
 @opindex fno-coroutines
 @item -fcoroutines

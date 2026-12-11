@@ -235,6 +235,18 @@ mismatched_contracts_p (tree old_contract, tree new_contract)
       return true;
     }
 
+  /* Both are terminating contract assertions, or neither is (P4451): both
+     have an assertion-control-specifier or neither does.  */
+  if (CONTRACT_TERMINATING_P (old_contract)
+      != CONTRACT_TERMINATING_P (new_contract))
+    {
+      auto_diagnostic_group d;
+      error_at (EXPR_LOCATION (new_contract),
+		"mismatched assertion-control-specifier in declaration");
+      inform (EXPR_LOCATION (old_contract), "previous contract here");
+      return true;
+    }
+
   return false;
 }
 
@@ -4121,6 +4133,106 @@ grok_contract (tree contract_spec, tree mode, tree result, cp_expr condition,
   CONTRACT_CONDITION (contract) = condition;
 
   return contract;
+}
+
+/* Make CONTRACT a terminating contract assertion (P4451): every evaluation
+   of it uses a terminating semantic, enforce or quick_enforce.  No label
+   object is involved, so the violation record is that of an unlabelled
+   assertion.  */
+
+void
+mark_contract_terminating (tree contract)
+{
+  CONTRACT_TERMINATING_P (contract) = true;
+
+  /* A semantic already chosen for the contract when it was built that is
+     not a terminating one -- ignore or observe -- becomes enforce.  This is
+     what P4451 needs on P2900 alone, where the semantic is chosen then;
+     with P3595 nothing is chosen yet at this point, and the allowed set
+     above supersedes it.  */
+  tree s = CONTRACT_EVALUATION_SEMANTIC (contract);
+  if (s && TREE_CODE (s) == INTEGER_CST
+      && (tree_to_uhwi (s) == CES_IGNORE || tree_to_uhwi (s) == CES_OBSERVE))
+    CONTRACT_EVALUATION_SEMANTIC (contract)
+      = build_int_cst (uint16_type_node, CES_ENFORCE);
+}
+
+/* P4451 [basic.contract.control]: check the assertion-control-specifier
+   `< id-expression >' of a terminating contract assertion at LOC.  ID is
+   the id-expression's unqualified-id, or NULL_TREE if the specifier is not
+   an id-expression; SCOPE is its nested-name-specifier's scope, or
+   NULL_TREE; DECL is what name lookup for it found, or error_mark_node;
+   AMBIGUOUS lists the candidates of an ambiguous lookup.  The id-expression
+   shall not be type- or value-dependent, and lookup shall find the standard
+   library declaration of std::contracts::controls::enforced -- the
+   declaration qualified lookup finds from std (under P4451 alone,
+   <contracts> declares it in an inline namespace), never a hard-coded
+   namespace.  Called where the predicate is parsed, so that a member
+   function's class is complete and a function's parameters are in scope.
+   One error per ill-formed specifier, with a note saying why.  Returns false
+   if it diagnosed.  */
+
+bool
+check_terminating_specifier (location_t loc, tree id, tree scope, tree decl,
+			     tree ambiguous)
+{
+  tree enforced = get_identifier ("enforced");
+  tree entity = error_mark_node;
+  tree ns = lookup_qualified_name (std_node, get_identifier ("contracts"));
+  if (TREE_CODE (ns) == NAMESPACE_DECL)
+    ns = lookup_qualified_name (ns, get_identifier ("controls"));
+  if (TREE_CODE (ns) == NAMESPACE_DECL)
+    entity = strip_using_decl (lookup_qualified_name (ns, enforced));
+  if (!VAR_P (entity))
+    entity = NULL_TREE;
+
+  if (decl && decl != error_mark_node)
+    {
+      decl = strip_using_decl (decl);
+      if (decl == entity)
+	return true;
+    }
+
+  auto_diagnostic_group d;
+  error_at (loc, "assertion-control-specifier must name "
+	    "%<std::contracts::controls::enforced%>");
+  if (!entity)
+    inform (loc, "no declaration of %<std::contracts::controls::enforced%> "
+	    "precedes it; %<<contracts>%> declares it");
+  else if (!id)
+    inform (loc, "the assertion-control-specifier is not an id-expression "
+	    "that names a declaration");
+  else if ((decl && TREE_CODE (decl) == SCOPE_REF)
+	   || (scope && TYPE_P (scope) && dependent_type_p (scope)))
+    inform (loc, "the id-expression is dependent");
+  else if (ambiguous)
+    {
+      inform (loc, "lookup of %qE is ambiguous", id);
+      print_candidates (loc, ambiguous);
+    }
+  else if (!decl || decl == error_mark_node)
+    {
+      if (!scope)
+	inform (loc, "unqualified lookup of %qE finds no declaration", id);
+      else if (TYPE_P (scope))
+	inform (loc, "lookup of %qE in %qT finds no declaration", id, scope);
+      else
+	inform (loc, "lookup of %qE in %qD finds no declaration", id, scope);
+    }
+  else
+    {
+      tree found = decl;
+      if (BASELINK_P (found))
+	found = BASELINK_FUNCTIONS (found);
+      if (TREE_CODE (found) == OVERLOAD)
+	found = OVL_FIRST (found);
+      if (DECL_P (found))
+	inform (DECL_SOURCE_LOCATION (found), "lookup of %qE finds %q#D",
+		id, found);
+      else
+	inform (loc, "%qE names another entity", id);
+    }
+  return false;
 }
 
 /* Update condition of a late-parsed contract and postcondition variable,

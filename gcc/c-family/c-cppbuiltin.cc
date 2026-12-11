@@ -1151,9 +1151,25 @@ c_cpp_builtins (cpp_reader *pfile)
       else if (cxx_dialect >= cxx20)
 	cpp_warn (pfile, "__cpp_concepts");
       if (flag_contracts)
-	cpp_define (pfile, "__cpp_contracts=202502L");
+	{
+	  /* The greatest value any enabled paper gives __cpp_contracts,
+	     P2900's 202502L when none raises it.  */
+	  long cpp_contracts = 202502L;
+	  /* P4451R2's wording gives P4451's value as 202611L, which is used
+	     as is.  */
+	  if (flag_contracts_p4451)
+	    cpp_contracts = MAX (cpp_contracts, 202611L);
+	  char buf[sizeof ("__cpp_contracts=") + 21];
+	  sprintf (buf, "__cpp_contracts=%ldL", cpp_contracts);
+	  cpp_define (pfile, buf);
+	}
       else if (cxx_dialect >= cxx26)
 	cpp_warn (pfile, "__cpp_contracts");
+      /* P4451 raises __cpp_contracts, which the library cannot key on
+	 (another paper may raise it too), so a vendor macro tells <contracts>
+	 to declare its enforced label and raise __cpp_lib_contracts.  */
+      if (flag_contracts && flag_contracts_p4451)
+	cpp_define (pfile, "__gcc_contracts_p4451=202611L");
       if (flag_modules)
 	/* The std-defined value is 201907L, but I don't think we can
 	   claim victory yet.  201810 is the p1103 date. */
