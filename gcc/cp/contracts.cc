@@ -763,9 +763,14 @@ constify_contract_access (tree decl)
   if (!TREE_READONLY (decl)
       && (VAR_P (decl)
 	  || (TREE_CODE (decl) == PARM_DECL)
+	  /* In a template, a qualified name of a static data member.  */
+	  || (TREE_CODE (decl) == SCOPE_REF && TREE_TYPE (decl)
+	      && VAR_P (TREE_OPERAND (decl, 1)))
 	  || (REFERENCE_REF_P (decl)
 	      && (VAR_P (TREE_OPERAND (decl, 0))
 		  || (TREE_CODE (TREE_OPERAND (decl, 0)) == PARM_DECL)
+		  || (TREE_CODE (TREE_OPERAND (decl, 0)) == SCOPE_REF
+		      && VAR_P (TREE_OPERAND (TREE_OPERAND (decl, 0), 1)))
 		  || (TREE_CODE (TREE_OPERAND (decl, 0))
 		      == TEMPLATE_PARM_INDEX)))))
     decl = view_as_const (decl);

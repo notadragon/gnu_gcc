@@ -18705,6 +18705,15 @@ tsubst_qualified_id (tree qualified_id, tree args,
       && TREE_CODE (expr) != OFFSET_REF)
     expr = convert_from_reference (expr);
 
+  /* A qualified name of a variable in a contract predicate is const-ified,
+     as finish_id_expression does for one that is not in a template.  */
+  if (flag_contracts && constify_in_contract_predicate_p (expr))
+    {
+      expr = constify_contract_access (expr);
+      if (contract_const_wrapper_p (expr) && loc != UNKNOWN_LOCATION)
+	SET_EXPR_LOCATION (expr, loc);
+    }
+
   if (REF_PARENTHESIZED_P (qualified_id))
     expr = force_paren_expr (expr);
 
