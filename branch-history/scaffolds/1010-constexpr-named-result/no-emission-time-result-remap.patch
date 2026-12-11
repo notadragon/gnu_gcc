@@ -1,0 +1,8 @@
+--- a/gcc/cp/contracts.cc
++++ b/gcc/cp/contracts.cc
+@@ -1430,5 +1430,4 @@
+       {
+ 	remap_dummy_this (fndecl, &CONTRACT_CONDITION (contract));
+-	remap_retval (fndecl, contract);
+ 	emit_contract_statement (contract);
+       }

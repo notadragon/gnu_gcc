@@ -1,0 +1,2 @@
+# GCC's top-level .gitignore ignores *.patch; a scaffold is one.
+!scaffolds/**/*.patch

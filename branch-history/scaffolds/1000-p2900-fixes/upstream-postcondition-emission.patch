@@ -1,0 +1,17 @@
+--- a/gcc/cp/contracts.cc
++++ b/gcc/cp/contracts.cc
+@@ -1424,6 +1424,14 @@
+       add_post_condition_fn_call (fndecl);
+       return;
+     }
++
++  if (tree contract_copy = copy_contracts (fndecl, cmk_post))
++    for (tree contract : tree_vec_range (contract_copy))
++      {
++	remap_dummy_this (fndecl, &CONTRACT_CONDITION (contract));
++	remap_retval (fndecl, contract);
++	emit_contract_statement (contract);
++      }
+ }
+ 
+ /* Add contract handling to the function in FNDECL.
