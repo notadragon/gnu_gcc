@@ -1168,6 +1168,8 @@ c_cpp_builtins (cpp_reader *pfile)
 	}
       else if (cxx_dialect >= cxx26)
 	cpp_warn (pfile, "__cpp_contracts");
+      if (flag_contracts && flag_contracts_p3099)
+	cpp_define (pfile, "__cpp_contracts_message=202612L");
       if (flag_contracts && flag_contracts_p3290)
 	cpp_define (pfile, "__gcc_contracts_p3290=202612L");
       /* P4451 raises __cpp_contracts, which the library cannot key on
