@@ -1155,6 +1155,9 @@ c_cpp_builtins (cpp_reader *pfile)
 	  /* The greatest value any enabled paper gives __cpp_contracts,
 	     P2900's 202502L when none raises it.  */
 	  long cpp_contracts = 202502L;
+	  /* P3097's value is 202612L.  */
+	  if (flag_contracts_p3097)
+	    cpp_contracts = MAX (cpp_contracts, 202612L);
 	  /* P4451R2's wording gives P4451's value as 202611L, which is used
 	     as is.  */
 	  if (flag_contracts_p4451)

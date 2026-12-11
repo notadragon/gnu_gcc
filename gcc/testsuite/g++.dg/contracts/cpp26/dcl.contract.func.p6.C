@@ -3,7 +3,7 @@
 // A virtual function shall not have a function-contract-specifier-seq
 // (unless -fcontracts-p3097 is enabled).
 // { dg-do compile { target c++23 } }
-// { dg-additional-options "-fcontracts" }
+// { dg-additional-options "-fcontracts -fno-contracts-p3097 -Wno-c++26-extensions" }
 
 struct Base
 {

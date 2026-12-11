@@ -1327,6 +1327,12 @@ c_common_post_options (const char **pfilename)
     SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 			 flag_contracts_p4451, true);
 
+  /* C++29 mode enables -fcontracts-p3097 in the same way, unless it was
+     given, and unless -fno-contracts turned contracts off.  Only the
+     language mode does this: before C++29 -fcontracts leaves it off.  */
+  if (cxx_dialect >= cxx29 && flag_contracts)
+    SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+			 flag_contracts_p3097, true);
   /* Contracts are in C++26.  Keep lang_specific_driver in sync.  */
   SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 		       flag_contracts, cxx_dialect >= cxx26);

@@ -3,7 +3,7 @@
 // function-contract-specifier-seq or the same function-contract-specifier-seq (see below) as any first declaration
 // F reachable from D.
 // { dg-do compile { target c++23 } }
-// { dg-additional-options "-fcontracts" }
+// { dg-additional-options "-fcontracts -fno-contracts-p3097 -Wno-c++26-extensions" }
 
 // allowed to repeat contracts or omit them
 int g0(int a) pre (a > 0);
