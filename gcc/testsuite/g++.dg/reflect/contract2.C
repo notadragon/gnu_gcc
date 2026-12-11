@@ -21,8 +21,8 @@ foo (T p)			// { dg-error "increment of read-only location '\\\(const int\\\)p'"
 
 template <typename T>
 void
-bar (T p)			// { dg-error "increment of read-only location '\\\(const int\\\)p'" }
-  pre ((++[:^^p:], true))
+bar (T p)
+  pre ((++[:^^p:], true))	// { dg-error "increment of read-only location '\\\(const int\\\)p'" }
 {
 }
 
@@ -34,7 +34,7 @@ baz (T p)
 }
 
 int v;				// { dg-error "increment of read-only location '\\\(const int\\\)v'" }
-int w;				// { dg-error "increment of read-only location '\\\(const int\\\)w'" }
+int w;
 int x;
 
 template <bool B>
@@ -47,7 +47,7 @@ corge (int p)			// { dg-error "increment of read-only location '\\\(const int\\\
 template <bool B>
 void
 garply (int p)
-  pre ((++[:B ? ^^w : ^^p:], true))
+  pre ((++[:B ? ^^w : ^^p:], true)) // { dg-error "increment of read-only location '\\\(const int\\\)w'" }
 {
 }
 
