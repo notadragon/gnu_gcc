@@ -1622,6 +1622,15 @@ get_negation (const scalar<ConcreteValueType> &s)
   return get_product (s, minus_one);
 }
 
+/* call-summary.cc calls this for bit offsets, and nothing guarantees an
+   out-of-line copy from the implicit instantiation here: get_difference
+   may inline it.  */
+
+template
+const scalar<concrete_bit_offset> &
+scalar_manager<concrete_bit_offset>::
+get_negation (const scalar<concrete_bit_offset> &s);
+
 template<typename ConcreteValueType>
 const integer &
 as_integer (const integer &i) { return i; }
