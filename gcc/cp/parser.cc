@@ -13945,6 +13945,26 @@ static void
 cp_parser_lambda_body (cp_parser* parser, tree lambda_expr)
 {
   bool nested = (current_function_decl != NULL_TREE);
+  /* A contract on a declaration is parsed with current_function_decl set
+     but no body, so no cfun: push_function_context saves a placeholder, and
+     pop_function_context would leave that behind as cfun, with no language
+     data, and clear current_function_decl.  Restore both below.  */
+  tree outer_fn = current_function_decl;
+  bool outer_cfun_p = (cfun != NULL);
+  /* No enclosing function body keeps function_depth nonzero there either, so
+     the lambda's finish_function would collect -- freeing the placeholder,
+     which only function_context_stack holds (GCC-667).  */
+  if (nested && !outer_cfun_p)
+    ++function_depth;
+  /* A lambda in a function definition's contract specifier is parsed while
+     that definition's deferred contracts are replayed, inside
+     parsing_function_definition_p.  The lambda's own deferred contracts
+     must not be replayed with them, from start_lambda_function's call to
+     start_function_contracts, ahead of the function body and the capture
+     proxies: they are replayed below once the captures are in scope
+     (GCC-1043, GCC-1044).  The lambda's body is no definition's replay
+     either.  */
+  temp_override<bool> pfdp (parsing_function_definition_p, false);
   unsigned char local_variables_forbidden_p
     = parser->local_variables_forbidden_p;
   bool in_function_body = parser->in_function_body;
@@ -14024,7 +14044,15 @@ cp_parser_lambda_body (cp_parser* parser, tree lambda_expr)
   parser->local_variables_forbidden_p = local_variables_forbidden_p;
   parser->in_function_body = in_function_body;
   if (nested)
-    pop_function_context();
+    {
+      pop_function_context();
+      if (!outer_cfun_p)
+	{
+	  set_cfun (NULL);
+	  current_function_decl = outer_fn;
+	  --function_depth;
+	}
+    }
   else
     --function_depth;
 }
