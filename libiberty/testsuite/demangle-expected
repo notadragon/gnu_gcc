@@ -812,6 +812,77 @@ S<int>::x::{lambda()#3}::operator()() const
 --format=gnu-v3
 _ZN8functionC1IZN1CIiE4testES_Ed_UliE_EET_
 function::function<C<int>::test(function)::{default arg#1}::{lambda(int)#1}>(C<int>::test(function)::{default arg#1}::{lambda(int)#1})
+# Lambdas in function contract specifiers: Ec [<number>] _
+--format=gnu-v3
+_ZZ1fiEc_NKUliE_clEi
+f(int)::{contract#1}::{lambda(int)#1}::operator()(int) const
+--format=gnu-v3
+_ZZ2f2iEc0_NKUliE_clEi
+f2(int)::{contract#2}::{lambda(int)#1}::operator()(int) const
+--format=gnu-v3
+_ZZ1kiEc1_NKUliE_clEi
+k(int)::{contract#3}::{lambda(int)#1}::operator()(int) const
+--format=gnu-v3
+_ZZ1hiEc_NKUlvE0_clEv
+h(int)::{contract#1}::{lambda()#2}::operator()() const
+--format=gnu-v3
+_ZTIZ1fiEc_UliE_
+typeinfo for f(int)::{contract#1}::{lambda(int)#1}
+--format=gnu-v3
+_ZZN1SC1EiEc_NKUliE_clEi
+S::S(int)::{contract#1}::{lambda(int)#1}::operator()(int) const
+--format=gnu-v3
+_ZZZ1miENKUliE_clEiEc_NKUliE_clEi
+m(int)::{lambda(int)#1}::operator()(int) const::{contract#1}::{lambda(int)#1}::operator()(int) const
+--format=gnu-v3
+_ZZZ1niEc0_NKUliE_clEiENKUliE_clEi
+n(int)::{contract#2}::{lambda(int)#1}::operator()(int) const::{lambda(int)#1}::operator()(int) const
+--format=gnu-v3
+_ZGVZZ2fsiEc_NKUlvE_clEvE1n
+guard variable for fs(int)::{contract#1}::{lambda()#1}::operator()() const::n
+--format=gnu-v3
+_Z4callIZ2fciEc_UliE_EbT_i
+bool call<fc(int)::{contract#1}::{lambda(int)#1}>(fc(int)::{contract#1}::{lambda(int)#1}, int)
+--format=gnu-v3
+_ZZ3posIiEbT_Ec_NKUliE_clEi
+pos<int>(int)::{contract#1}::{lambda(int)#1}::operator()(int) const
+# Other local entities in function contract specifiers, with a
+# discriminator after the entity name
+--format=gnu-v3
+_ZZ1fiEc_1n
+f(int)::{contract#1}::n
+--format=gnu-v3
+_ZGVZ1fiEc_1n
+guard variable for f(int)::{contract#1}::n
+--format=gnu-v3
+_ZZ1fiEc0_1n_0
+f(int)::{contract#2}::n
+--format=gnu-v3
+_ZZ1kiEc_1n__12_
+k(int)::{contract#1}::n
+--format=gnu-v3
+_ZZ1fiEc0_N1S1gEv
+f(int)::{contract#2}::S::g()
+--format=gnu-v3
+_ZZ1fiEc0_N1S1gE_0v
+f(int)::{contract#2}::S::g()
+--format=gnu-v3
+_ZZZ1miENKUliE_clEiEc_1n
+m(int)::{lambda(int)#1}::operator()(int) const::{contract#1}::n
+--format=gnu-v3
+_ZZZ1miENKUliE_clEiEc_1n_0
+m(int)::{lambda(int)#1}::operator()(int) const::{contract#1}::n
+--format=gnu-v3
+_ZZZ3lamiENKUliE_clEiEc_NKUliE_clEi
+lam(int)::{lambda(int)#1}::operator()(int) const::{contract#1}::{lambda(int)#1}::operator()(int) const
+# A contract scope with no entity name
+--format=gnu-v3
+_ZZ1fiEc_
+_ZZ1fiEc_
+# c followed by neither _ nor a digit is not a contract scope
+--format=gnu-v3
+_ZZ1fiEcx_NKUliE_clEi
+_ZZ1fiEcx_NKUliE_clEi
 --format=gnu-v3
 _Z1fN1SUt_E
 f(S::{unnamed type#1})

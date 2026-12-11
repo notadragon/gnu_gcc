@@ -34970,6 +34970,12 @@ cp_parser_late_contracts (cp_parser *parser, tree fndecl)
      other declaration that refers to them, exactly as before.  */
   for (tree contract : tree_vec_range (contracts))
     {
+      /* Each specifier's lambdas are numbered on their own, apart from the
+	 body's and the other specifiers', and mangled in that specifier's
+	 scope (Ec <number> _), the position counting every specifier.  */
+      contract_lambda_scope_sentinel
+	cls (contract_lambda_scope (fndecl),
+	     contract_specifier_position (contracts, contract));
       /* All contracts should be deferred if one of them is deferred */
       gcc_checking_assert (CONTRACT_CONDITION_DEFERRED_P (contract));
 

@@ -861,6 +861,10 @@ d_dump (struct demangle_component *dc, int indent)
       printf ("default argument %d\n", dc->u.s_unary_num.num);
       d_dump (dc->u.s_unary_num.sub, indent+2);
       return;
+    case DEMANGLE_COMPONENT_CONTRACT_SCOPE:
+      printf ("contract specifier %d\n", dc->u.s_unary_num.num);
+      d_dump (dc->u.s_unary_num.sub, indent+2);
+      return;
     case DEMANGLE_COMPONENT_LAMBDA:
       printf ("lambda %d\n", dc->u.s_unary_num.num);
       d_dump (dc->u.s_unary_num.sub, indent+2);
@@ -1191,6 +1195,22 @@ d_make_default_arg (struct d_info *di, int num,
       p->u.s_unary_num.num = num;
       p->u.s_unary_num.sub = sub;
     }
+  return p;
+}
+
+/* Add a new function contract specifier scope component.  */
+
+static struct demangle_component *
+d_make_contract_scope (struct d_info *di, int num,
+		       struct demangle_component *sub)
+{
+  struct demangle_component *p;
+
+  if (sub == NULL)
+    return NULL;
+  p = d_make_default_arg (di, num, sub);
+  if (p)
+    p->type = DEMANGLE_COMPONENT_CONTRACT_SCOPE;
   return p;
 }
 
@@ -3874,6 +3894,7 @@ d_local_name (struct d_info *di)
   else
     {
       int num = -1;
+      int contract = 0;
 
       if (d_peek_char (di) == 'd')
 	{
@@ -3882,6 +3903,18 @@ d_local_name (struct d_info *di)
 	  num = d_compact_number (di);
 	  if (num < 0)
 	    return NULL;
+	}
+      else if (d_peek_char (di) == 'c'
+	       && (d_peek_next_char (di) == '_'
+		   || IS_DIGIT (d_peek_next_char (di))))
+	{
+	  /* Function contract specifier scope: c <number> _.  The
+	     lookahead tells it from an operator name beginning with c.  */
+	  d_advance (di, 1);
+	  num = d_compact_number (di);
+	  if (num < 0)
+	    return NULL;
+	  contract = 1;
 	}
 
       name = d_name (di, 0);
@@ -3897,7 +3930,9 @@ d_local_name (struct d_info *di)
 	    return NULL;
 	}
 
-      if (num >= 0)
+      if (contract)
+	name = d_make_contract_scope (di, num, name);
+      else if (num >= 0)
 	name = d_make_default_arg (di, num, name);
     }
 
@@ -4556,6 +4591,7 @@ d_count_templates_scopes (struct d_print_info *dpi,
 
     case DEMANGLE_COMPONENT_LAMBDA:
     case DEMANGLE_COMPONENT_DEFAULT_ARG:
+    case DEMANGLE_COMPONENT_CONTRACT_SCOPE:
       d_count_templates_scopes (dpi, dc->u.s_unary_num.sub);
       break;
     }
@@ -4822,6 +4858,7 @@ d_find_pack (struct d_print_info *dpi,
     case DEMANGLE_COMPONENT_UNNAMED_TYPE:
     case DEMANGLE_COMPONENT_UNNAMED_ENUM:
     case DEMANGLE_COMPONENT_DEFAULT_ARG:
+    case DEMANGLE_COMPONENT_CONTRACT_SCOPE:
     case DEMANGLE_COMPONENT_NUMBER:
       return NULL;
 
@@ -5193,6 +5230,13 @@ d_print_comp_inner (struct d_print_info *dpi, int options,
 	    d_append_string (dpi, "}::");
 	    local_name = local_name->u.s_unary_num.sub;
 	  }
+	else if (local_name->type == DEMANGLE_COMPONENT_CONTRACT_SCOPE)
+	  {
+	    d_append_string (dpi, "{contract#");
+	    d_append_num (dpi, local_name->u.s_unary_num.num + 1);
+	    d_append_string (dpi, "}::");
+	    local_name = local_name->u.s_unary_num.sub;
+	  }
 	d_print_comp (dpi, options, local_name);
       }
       return;
@@ -5246,7 +5290,8 @@ d_print_comp_inner (struct d_print_info *dpi, int options,
 	if (typed_name->type == DEMANGLE_COMPONENT_LOCAL_NAME)
 	  {
 	    typed_name = d_right (typed_name);
-	    if (typed_name->type == DEMANGLE_COMPONENT_DEFAULT_ARG)
+	    if (typed_name->type == DEMANGLE_COMPONENT_DEFAULT_ARG
+		|| typed_name->type == DEMANGLE_COMPONENT_CONTRACT_SCOPE)
 	      typed_name = typed_name->u.s_unary_num.sub;
 	    while (typed_name != NULL
 		   && is_fnqual_component_type (typed_name->type))
@@ -6504,6 +6549,13 @@ d_print_mod_list (struct d_print_info *dpi, int options,
       if (dc->type == DEMANGLE_COMPONENT_DEFAULT_ARG)
 	{
 	  d_append_string (dpi, "{default arg#");
+	  d_append_num (dpi, dc->u.s_unary_num.num + 1);
+	  d_append_string (dpi, "}::");
+	  dc = dc->u.s_unary_num.sub;
+	}
+      else if (dc->type == DEMANGLE_COMPONENT_CONTRACT_SCOPE)
+	{
+	  d_append_string (dpi, "{contract#");
 	  d_append_num (dpi, dc->u.s_unary_num.num + 1);
 	  d_append_string (dpi, "}::");
 	  dc = dc->u.s_unary_num.sub;

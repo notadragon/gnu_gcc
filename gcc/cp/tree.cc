@@ -3187,6 +3187,10 @@ no_linkage_check (tree t, bool relaxed_p)
       tree extra = LAMBDA_TYPE_EXTRA_SCOPE (t);
       if (!extra)
 	return t;
+      /* A lambda in a contract of a function with linkage, inline or not,
+	 is treated as one in an inline function's body.  */
+      if (relaxed_p && contract_closure_with_linkage_p (t))
+	return NULL_TREE;
     }
 
   /* Otherwise there's no point in checking linkage on template functions; we

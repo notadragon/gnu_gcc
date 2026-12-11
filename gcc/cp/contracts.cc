@@ -3999,6 +3999,12 @@ rebuild_postconditions (tree fndecl)
       bool old_pc = processing_postcondition_predicate;
       processing_postcondition_predicate = true;
 
+      /* A local entity declared in the predicate (in a GNU statement
+	 expression) is numbered among the specifier's and mangled in its
+	 scope, as a closure there is (determine_local_discriminator).  */
+      contract_lambda_scope_sentinel
+	cls (contract_lambda_scope (fndecl),
+	     contract_specifier_position (contract_spec, contract));
       condition = tsubst_expr (condition, args,
 			       tf_warning_or_error, fndecl);
 

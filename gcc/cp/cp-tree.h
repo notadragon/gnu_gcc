@@ -1653,6 +1653,14 @@ enum cp_lambda_default_capture_mode_type {
 #define LAMBDA_EXPR_SCOPE_SIG_DISCRIMINATOR(NODE) \
   (((struct tree_lambda_expr *)LAMBDA_EXPR_CHECK (NODE))->discriminator_sig)
 
+/* For a lambda in the predicate of a function contract specifier of the
+   function that is its mangling scope, the position of that specifier in
+   the function's function-contract-specifier-seq, counting from 1; 0 for
+   any other lambda.  Such a closure is numbered among the lambdas of that
+   specifier only, and mangled in its own scope (Ec <number> _).  */
+#define LAMBDA_EXPR_CONTRACT_SPECIFIER(NODE) \
+  (((struct tree_lambda_expr *)LAMBDA_EXPR_CHECK (NODE))->contract_specifier)
+
 /* During parsing of the lambda, a vector of capture proxies which need
    to be pushed once we're done processing a nested lambda.  */
 #define LAMBDA_EXPR_PENDING_PROXIES(NODE) \
@@ -1687,6 +1695,7 @@ struct GTY (()) tree_lambda_expr
   enum cp_lambda_default_capture_mode_type default_capture_mode : 2;
   unsigned discriminator_scope : 15; // Per-scope discriminator
   unsigned discriminator_sig : 15; // Per-scope, per-signature discriminator
+  unsigned short contract_specifier; // LAMBDA_EXPR_CONTRACT_SPECIFIER
 };
 
 /* Non-zero if this template specialization has access violations that
@@ -3263,7 +3272,10 @@ struct GTY(()) lang_decl_min {
   /* In a DECL_THUNK_P FUNCTION_DECL, this is THUNK_VIRTUAL_OFFSET.
      In a lambda-capture proxy VAR_DECL, this is DECL_CAPTURED_VARIABLE.
      In a function-scope TREE_STATIC VAR_DECL or IMPLICIT_TYPEDEF_P TYPE_DECL,
-     this is DECL_DISCRIMINATOR.
+     this is DECL_DISCRIMINATOR: an INTEGER_CST or NULL_TREE, or for one
+     declared in a function contract specifier a TREE_LIST whose
+     TREE_PURPOSE is the specifier's position and whose TREE_VALUE is the
+     discriminator (local_entity_discriminator).
      In constexpr exception artificial VAR_DECL, this is
      DECL_EXCEPTION_REFCOUNT.
      In a DECL_LOCAL_DECL_P decl, this is the namespace decl it aliases.
@@ -3575,7 +3587,10 @@ struct GTY(()) lang_decl {
     || DECL_IMPLICIT_TYPEDEF_P (NODE))				\
    && DECL_FUNCTION_SCOPE_P (NODE))
 
-/* Discriminator for name mangling.  */
+/* Discriminator for name mangling.  Read it with
+   local_entity_discriminator and local_entity_contract_specifier, since
+   for an entity declared in a function contract specifier it records the
+   specifier as well.  */
 #define DECL_DISCRIMINATOR(NODE) (LANG_DECL_MIN_CHECK (NODE)->access)
 
 /* The index of a user-declared parameter in its function, starting at 1.
@@ -7702,6 +7717,8 @@ extern void note_break_stmt			(void);
 extern bool note_iteration_stmt_body_start	(void);
 extern void note_iteration_stmt_body_end	(bool);
 extern void determine_local_discriminator	(tree, tree = NULL_TREE);
+extern tree local_entity_discriminator		(tree);
+extern unsigned local_entity_contract_specifier	(tree);
 extern bool member_like_constrained_friend_p	(tree);
 extern bool fns_correspond			(tree, tree);
 extern int decls_match				(tree, tree, bool = true);
@@ -8824,6 +8841,22 @@ extern tree cp_build_bit_cast			(location_t, tree, tree,
 						 tsubst_flags_t);
 extern void start_lambda_scope			(tree decl);
 extern void finish_lambda_scope			(void);
+extern void start_contract_lambda_scope		(tree, unsigned);
+extern tree contract_lambda_scope			(tree);
+extern unsigned contract_specifier_position	(tree, tree);
+extern unsigned local_contract_specifier	(tree);
+extern bool contract_closure_with_linkage_p	(tree);
+extern void maybe_give_contract_closure_linkage	(tree);
+
+/* Push FN as the lambda scope of its INDEXth function contract specifier
+   (start_contract_lambda_scope) for the lifetime of the object.  */
+struct contract_lambda_scope_sentinel
+{
+  contract_lambda_scope_sentinel (tree fn, unsigned index)
+  { start_contract_lambda_scope (fn, index); }
+  ~contract_lambda_scope_sentinel () { finish_lambda_scope (); }
+};
+
 extern void record_lambda_scope			(tree lambda);
 extern void record_lambda_scope_discriminator	(tree lambda);
 extern void record_lambda_scope_sig_discriminator (tree lambda, tree fn);

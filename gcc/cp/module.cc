@@ -6880,6 +6880,7 @@ trees_out::core_vals (tree t)
 	  WU (((lang_tree_node *)t)->lambda_expression.default_capture_mode);
 	  WU (((lang_tree_node *)t)->lambda_expression.discriminator_scope);
 	  WU (((lang_tree_node *)t)->lambda_expression.discriminator_sig);
+	  WU (((lang_tree_node *)t)->lambda_expression.contract_specifier);
 	}
       break;
 
@@ -7463,6 +7464,7 @@ trees_in::core_vals (tree t)
 	   ((lang_tree_node *)t)->lambda_expression.default_capture_mode);
       RU (((lang_tree_node *)t)->lambda_expression.discriminator_scope);
       RU (((lang_tree_node *)t)->lambda_expression.discriminator_sig);
+      RU (((lang_tree_node *)t)->lambda_expression.contract_specifier);
       break;
 
     case OVERLOAD:

@@ -1782,6 +1782,9 @@ struct GTY(()) lambda_discriminator
   unsigned nesting; // Inside a function, VAR_DECLs get the function
   		    // as scope. This counts that nesting.
   unsigned count;   // The per-scope counter.
+  // The 1-based position of the function contract specifier whose predicate
+  // this scope numbers (start_contract_lambda_scope), or 0.
+  unsigned contract_specifier;
   vec<lambda_sig_count, va_gc> *discriminators; // Per-signature counters
 };
 // The current scope.
@@ -1804,8 +1807,92 @@ start_lambda_scope (tree decl)
       lambda_scope.scope = decl;
       lambda_scope.nesting = 0;
       lambda_scope.count = 0;
+      lambda_scope.contract_specifier = 0;
       lambda_scope.discriminators = nullptr;
     }
+}
+
+// Push FN as lambda extra scope for the predicate of its INDEXth function
+// contract specifier, counting from 1, with new discriminator counters.
+// Each specifier is a numbering context of its own, apart from FN's body
+// and from FN's other specifiers, and its closures are mangled in that
+// specifier's scope (write_local_name).  Undone by finish_lambda_scope.
+
+void
+start_contract_lambda_scope (tree fn, unsigned index)
+{
+  gcc_checking_assert (TREE_CODE (fn) == FUNCTION_DECL && index);
+  vec_safe_push (lambda_scope_stack, lambda_scope);
+  lambda_scope.scope = fn;
+  lambda_scope.nesting = 0;
+  lambda_scope.count = 0;
+  lambda_scope.contract_specifier = index;
+  lambda_scope.discriminators = nullptr;
+}
+
+/* The position of CONTRACT in the function contract specifiers
+   SPECIFIERS, counting from 1.  */
+
+unsigned
+contract_specifier_position (tree specifiers, tree contract)
+{
+  for (int ix = 0; ix < TREE_VEC_LENGTH (specifiers); ++ix)
+    if (TREE_VEC_ELT (specifiers, ix) == contract)
+      return ix + 1;
+  gcc_unreachable ();
+}
+
+/* If the current lambda scope numbers the predicate of a function contract
+   specifier of FN (start_contract_lambda_scope), the position of that
+   specifier, counting from 1; otherwise 0.  A local entity of FN declared
+   there -- in a GNU statement expression, not in the body of a lambda or of
+   a member function of a local class, which have scopes of their own -- is
+   numbered among that specifier's and mangled in its scope, as its closure
+   types are.  */
+
+unsigned
+local_contract_specifier (tree fn)
+{
+  if (lambda_scope.contract_specifier && lambda_scope.scope == fn)
+    return lambda_scope.contract_specifier;
+  return 0;
+}
+
+/* The function in whose function contract specifiers' scopes a lambda in
+   a predicate of FNDECL's is mangled: FNDECL itself, unless it is a
+   block-scope declaration, whose contracts belong to the namespace-scope
+   function it declares (push_local_extern_decl_alias), so that its closures
+   correspond with those of a first declaration of that function in another
+   translation unit.  */
+
+tree
+contract_lambda_scope (tree fndecl)
+{
+  if (DECL_LOCAL_DECL_P (fndecl) && DECL_LANG_SPECIFIC (fndecl))
+    if (tree alias = DECL_LOCAL_DECL_ALIAS (fndecl))
+      if (TREE_CODE (alias) == FUNCTION_DECL)
+	return alias;
+  return fndecl;
+}
+
+// True if TYPE is the closure type of a lambda in a function contract
+// specifier of a function with external or module linkage.  Such a closure
+// has linkage whether or not the function is inline, so its members have
+// vague linkage: the function's predicates can be emitted in every
+// translation unit that checks them, at a call site or in an outlined
+// check, and the copies must be the same entity.
+
+bool
+contract_closure_with_linkage_p (tree type)
+{
+  if (!LAMBDA_TYPE_P (type))
+    return false;
+  tree lambda = CLASSTYPE_LAMBDA_EXPR (type);
+  if (!lambda || lambda == error_mark_node
+      || !LAMBDA_EXPR_CONTRACT_SPECIFIER (lambda))
+    return false;
+  tree fn = LAMBDA_EXPR_EXTRA_SCOPE (lambda);
+  return fn && TREE_PUBLIC (fn);
 }
 
 // Pop from the current lambda extra scope.
@@ -1860,8 +1947,23 @@ record_lambda_scope (tree lambda)
     scope = NULL_TREE;
 
   LAMBDA_EXPR_EXTRA_SCOPE (lambda) = scope;
+  LAMBDA_EXPR_CONTRACT_SPECIFIER (lambda)
+    = scope ? lambda_scope.contract_specifier : 0;
+  maybe_give_contract_closure_linkage (closure);
   if (scope)
     maybe_key_decl (scope, TYPE_NAME (closure));
+}
+
+// If CLOSURE is that of a lambda in a contract of a function with linkage
+// (contract_closure_with_linkage_p), give its name linkage: pushtag judged
+// it before its mangling scope was known, as local to a function that need
+// not be inline.  The caller determines its visibility again.
+
+void
+maybe_give_contract_closure_linkage (tree closure)
+{
+  if (contract_closure_with_linkage_p (closure))
+    TREE_PUBLIC (TYPE_NAME (closure)) = true;
 }
 
 // Compare lambda template heads TMPL_A and TMPL_B, used for both

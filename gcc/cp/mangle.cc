@@ -2337,7 +2337,7 @@ discriminator_for_local_entity (tree entity)
       gcc_checking_assert (DECL_ARTIFICIAL (entity));
       return 0;
     }
-  else if (tree disc = DECL_DISCRIMINATOR (entity))
+  else if (tree disc = local_entity_discriminator (entity))
     return TREE_INT_CST_LOW (disc);
   else
     /* The first entity with a particular name doesn't get
@@ -2382,6 +2382,26 @@ write_discriminator (const int discriminator)
     }
 }
 
+/* If DECL is the TYPE_DECL of a closure type whose lambda is in a function
+   contract specifier of its mangling scope, or a static local variable or
+   local type declared in such a specifier (determine_local_discriminator),
+   the position of that specifier, counting from 1; otherwise 0.  */
+
+static unsigned
+local_entity_contract_scope (tree decl)
+{
+  if (TREE_CODE (decl) == TYPE_DECL && LAMBDA_TYPE_P (TREE_TYPE (decl)))
+    {
+      tree lambda = CLASSTYPE_LAMBDA_EXPR (TREE_TYPE (decl));
+      if (!lambda || lambda == error_mark_node)
+	return 0;
+      return LAMBDA_EXPR_CONTRACT_SPECIFIER (lambda);
+    }
+  if (DECL_DISCRIMINATOR_P (decl))
+    return local_entity_contract_specifier (decl);
+  return 0;
+}
+
 /* Mangle the name of a function-scope entity.  FUNCTION is the
    FUNCTION_DECL for the enclosing function, or a PARM_DECL for lambdas in
    default argument scope.  ENTITY is the decl for the entity itself.
@@ -2390,13 +2410,21 @@ write_discriminator (const int discriminator)
 
      <local-name> := Z <function encoding> E <entity name> [<discriminator>]
 		  := Z <function encoding> E s [<discriminator>]
-		  := Z <function encoding> Ed [ <parameter number> ] _ <entity name> */
+		  := Z <function encoding> Ed [ <parameter number> ] _ <entity name>
+		  := Z <function encoding> Ec [ <contract-specifier number> ] _ <entity name>
+
+   The last is for an entity declared in a function contract specifier of
+   FUNCTION -- the closure type of a lambda there, or a static local
+   variable or local type in a GNU statement expression there -- and
+   anything local to it: the specifier number is omitted for the first
+   specifier and is N-2 for the Nth.  */
 
 static void
 write_local_name (tree function, const tree local_entity,
 		  const tree entity)
 {
   tree parm = NULL_TREE;
+  unsigned contract_specifier = 0;
 
   MANGLE_TRACE_TREE ("local-name", entity);
 
@@ -2416,6 +2444,16 @@ write_local_name (tree function, const tree local_entity,
       int i = list_length (parm);
       write_char ('d');
       write_compact_number (i - 1);
+    }
+  else if ((contract_specifier = local_entity_contract_scope (local_entity)))
+    {
+      /* A closure or other local entity in a function contract specifier is
+	 numbered among those of that specifier (start_contract_lambda_scope,
+	 determine_local_discriminator), so it is mangled in the specifier's
+	 scope, which is identified by the specifier's position counting from
+	 the first.  */
+      write_char ('c');
+      write_compact_number (contract_specifier - 1);
     }
 
   if (TREE_CODE (entity) == STRING_CST)
@@ -5121,6 +5159,13 @@ mangle_decomp (const tree decl, vec<tree> &decls)
       write_char ('Z');
       write_encoding (context);
       write_char ('E');
+      /* A static structured binding declared in a function contract
+	 specifier (write_local_name).  */
+      if (unsigned contract_specifier = local_entity_contract_scope (decl))
+	{
+	  write_char ('c');
+	  write_compact_number (contract_specifier - 1);
+	}
     }
   else if (context != global_namespace)
     {

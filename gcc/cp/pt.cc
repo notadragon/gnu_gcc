@@ -21580,6 +21580,13 @@ tsubst_lambda_expr (tree t, tree args, tsubst_flags_t complain, tree in_decl)
       = LAMBDA_EXPR_SCOPE_ONLY_DISCRIMINATOR (t);
   else
     record_lambda_scope_discriminator (r);
+  /* It keeps the function contract specifier it was numbered in too, and
+     with it its linkage.  */
+  if (rebuilding)
+    {
+      LAMBDA_EXPR_CONTRACT_SPECIFIER (r) = LAMBDA_EXPR_CONTRACT_SPECIFIER (t);
+      maybe_give_contract_closure_linkage (type);
+    }
 
   /* Do this again now that LAMBDA_EXPR_EXTRA_SCOPE is set.  */
   determine_visibility (TYPE_NAME (type));

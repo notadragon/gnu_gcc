@@ -1098,8 +1098,43 @@ create_implicit_typedef (tree name, tree type)
 
 static GTY((deletable)) vec<tree, va_gc> *local_entities;
 
+/* The discriminator of local DECL, an INTEGER_CST, or NULL_TREE for the
+   first entity of its name.  */
+
+tree
+local_entity_discriminator (tree decl)
+{
+  tree disc = DECL_DISCRIMINATOR (decl);
+  if (disc && TREE_CODE (disc) == TREE_LIST)
+    disc = TREE_VALUE (disc);
+  return disc;
+}
+
+/* If local DECL is declared in a function contract specifier of its
+   function, outside the body of a lambda there, the position of that
+   specifier, counting from 1; otherwise 0.  It is numbered among that
+   specifier's local entities and mangled in its scope.  */
+
+unsigned
+local_entity_contract_specifier (tree decl)
+{
+  if (!DECL_LANG_SPECIFIC (decl))
+    return 0;
+  tree disc = DECL_DISCRIMINATOR (decl);
+  if (disc && TREE_CODE (disc) == TREE_LIST)
+    return tree_to_uhwi (TREE_PURPOSE (disc));
+  return 0;
+}
+
 /* Determine the mangling discriminator of local DECL.  There are
-   generally very few of these in any particular function.  */
+   generally very few of these in any particular function.
+
+   A local entity declared in a function contract specifier (in a GNU
+   statement expression) is numbered among that specifier's only, apart
+   from the function body's and the other specifiers', as the specifier's
+   closure types are (start_contract_lambda_scope).  A copy made by
+   substitution keeps the specifier of the declaration it was made from:
+   a deduced-return postcondition is substituted again in the body.  */
 
 void
 determine_local_discriminator (tree decl, tree name)
@@ -1107,6 +1142,13 @@ determine_local_discriminator (tree decl, tree name)
   auto_cond_timevar tv (TV_NAME_LOOKUP);
   retrofit_lang_decl (decl);
   tree ctx = DECL_CONTEXT (decl);
+  unsigned contract = local_contract_specifier (ctx);
+  if (!contract)
+    contract = local_entity_contract_specifier (decl);
+  /* The first entity of its name keeps any discriminator it was copied
+     with.  */
+  tree disc = local_entity_discriminator (decl);
+  bool first = true;
   size_t nelts = vec_safe_length (local_entities);
   if (name == NULL_TREE)
     name = (TREE_CODE (decl) == TYPE_DECL
@@ -1120,21 +1162,27 @@ determine_local_discriminator (tree decl, tree name)
       gcc_checking_assert (d != decl);
       if (name == n
 	  && TREE_CODE (decl) == TREE_CODE (d)
-	  && ctx == DECL_CONTEXT (d))
+	  && ctx == DECL_CONTEXT (d)
+	  && contract == local_entity_contract_specifier (d))
 	{
-	  tree disc = integer_one_node;
-	  if (DECL_DISCRIMINATOR (d))
+	  disc = integer_one_node;
+	  if (tree prev = local_entity_discriminator (d))
 	    disc = build_int_cst (TREE_TYPE (disc),
-				  TREE_INT_CST_LOW (DECL_DISCRIMINATOR (d)) + 1);
-	  DECL_DISCRIMINATOR (decl) = disc;
+				  TREE_INT_CST_LOW (prev) + 1);
 	  /* Replace the saved decl.  */
 	  pair[0] = decl;
-	  decl = NULL_TREE;
+	  first = false;
 	  break;
 	}
     }
 
-  if (decl)
+  DECL_DISCRIMINATOR (decl)
+    = (contract
+       ? tree_cons (build_int_cst (integer_type_node, contract), disc,
+		    NULL_TREE)
+       : disc);
+
+  if (first)
     {
       vec_safe_reserve (local_entities, 2);
       local_entities->quick_push (decl);
@@ -20598,6 +20646,11 @@ start_preparsed_function (tree decl1, tree attrs, int flags)
 	  && !DECL_IS_PRE_FN_P (decl1) && !DECL_IS_POST_FN_P (decl1))
 	/* This is a function in a local class in an extern inline
 	   or template function.  */
+	comdat_linkage (decl1);
+      /* So is one in the closure type of a lambda in a contract of a
+	 function with linkage, which is treated as inline.  */
+      else if (DECL_CLASS_SCOPE_P (decl1)
+	       && contract_closure_with_linkage_p (DECL_CONTEXT (decl1)))
 	comdat_linkage (decl1);
     }
   /* If this function belongs to an interface, it is public.

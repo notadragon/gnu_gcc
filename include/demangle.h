@@ -474,7 +474,12 @@ enum demangle_component_type
 
   /* A builtin type with argument.  This holds the builtin type
      information.  */
-  DEMANGLE_COMPONENT_EXTENDED_BUILTIN_TYPE
+  DEMANGLE_COMPONENT_EXTENDED_BUILTIN_TYPE,
+
+  /* The scope of a function contract specifier in a local name,
+     Ec [<number>] _: like DEMANGLE_COMPONENT_DEFAULT_ARG, with the
+     specifier's position, counting from 0, in u.s_unary_num.num.  */
+  DEMANGLE_COMPONENT_CONTRACT_SCOPE
 
 };
 
