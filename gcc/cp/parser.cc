@@ -34581,6 +34581,51 @@ cp_parser_std_attribute_list (cp_parser *parser, tree attr_ns)
   return attributes;
 }
 
+/* The predicate of a postcondition whose result name RESULT has a placeholder
+   type -- the function's return type is deduced -- is parsed as a template,
+   with processing_template_decl raised, and substituted by
+   rebuild_postconditions once the return type is known.  Outside a template
+   there is no template parameter list for that dependence to belong to, so
+   give the predicate one, whose only parameter is the placeholder.  A lambda
+   in the predicate is then a templated entity, as in a function template:
+   parsed once as a template, and instantiated by that substitution
+   (tsubst_lambda_expr), rather than completed here against a type nobody
+   knows yet.  Call after raising processing_template_decl, and
+   cp_parser_end_deduced_result_predicate once the predicate is parsed.  */
+
+static void
+cp_parser_begin_deduced_result_predicate (tree result)
+{
+  if (in_template_context || !result || result == error_mark_node)
+    return;
+  tree auto_node = type_uses_auto (TREE_TYPE (result));
+  if (!auto_node
+      || TEMPLATE_TYPE_LEVEL (auto_node) != processing_template_decl
+      || TEMPLATE_TYPE_IDX (auto_node) != 0)
+    return;
+  tree parms = make_tree_vec (1);
+  TREE_VEC_ELT (parms, 0) = build_tree_list (NULL_TREE,
+					     TYPE_NAME (auto_node));
+  current_template_parms
+    = tree_cons (size_int (processing_template_decl), parms, NULL_TREE);
+  POSTCONDITION_RESULT_TEMPLATED_P (result) = true;
+}
+
+/* Leave the template parameter list cp_parser_begin_deduced_result_predicate
+   gave the predicate of RESULT's postcondition, if it gave it one.  */
+
+static void
+cp_parser_end_deduced_result_predicate (tree result)
+{
+  if (result && result != error_mark_node
+      && TREE_CODE (result) == PARM_DECL
+      && POSTCONDITION_RESULT_TEMPLATED_P (result))
+    {
+      gcc_checking_assert (deduced_result_template_parms_p ());
+      current_template_parms = NULL_TREE;
+    }
+}
+
 /* Parse a C++-26 annotation list.
 
    annotation-list:
@@ -34796,6 +34841,7 @@ cp_parser_late_contract_condition (cp_parser *parser, tree fn, tree contract)
 
       if (undeduced_result_type_p)
 	++processing_template_decl;
+      cp_parser_begin_deduced_result_predicate (result);
     }
   cp_token *first = cp_lexer_peek_token (parser->lexer);
   cp_expr parsed_condition = cp_parser_conditional_expression (parser);
@@ -34818,6 +34864,7 @@ cp_parser_late_contract_condition (cp_parser *parser, tree fn, tree contract)
   gcc_checking_assert (scope_chain && scope_chain->bindings
 		       && scope_chain->bindings->kind == sk_contract);
   pop_bindings_and_leave_scope ();
+  cp_parser_end_deduced_result_predicate (result);
 
   if (cp_lexer_next_token_is_not (parser->lexer, CPP_EOF))
     error_at (input_location, "expected conditional-expression");
@@ -35336,6 +35383,7 @@ cp_parser_function_contract_specifier (cp_parser *parser, bool defer)
 	  result = make_postcondition_variable (identifier);
 	  apply_result_name_attributes (&result, result_attrs);
 	  ++processing_template_decl;
+	  cp_parser_begin_deduced_result_predicate (result);
 	}
       cp_token *first = cp_lexer_peek_token (parser->lexer);
       cp_expr condition = cp_parser_conditional_expression (parser);
@@ -35353,6 +35401,7 @@ cp_parser_function_contract_specifier (cp_parser *parser, bool defer)
       gcc_checking_assert (scope_chain && scope_chain->bindings
 			   && scope_chain->bindings->kind == sk_contract);
       pop_bindings_and_leave_scope ();
+      cp_parser_end_deduced_result_predicate (result);
 
       /* Revert (any) constification of the current class object.  */
       current_class_ref = current_class_ref_copy;

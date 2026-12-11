@@ -148,6 +148,16 @@ enum contract_match_kind
 
 extern void init_contracts			(void);
 
+/* True if NODE, the PARM_DECL of a postcondition's result name whose type is
+   a placeholder, was parsed outside any template with that placeholder as
+   the only parameter of a template parameter list of its own
+   (cp_parser_begin_deduced_result_predicate): rebuild_postconditions then
+   substitutes the placeholder's deduced type for it.  */
+#define POSTCONDITION_RESULT_TEMPLATED_P(NODE) \
+  (DECL_LANG_FLAG_8 (PARM_DECL_CHECK (NODE)))
+extern tree deduced_result_rebuild_args;
+extern bool deduced_result_template_parms_p	();
+
 extern tree grok_contract			(tree, tree, tree, cp_expr, location_t);
 extern tree build_contract_specifiers		(vec<tree, va_gc> *);
 extern tree contract_specifiers_concat		(tree, tree);

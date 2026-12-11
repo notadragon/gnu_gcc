@@ -21421,6 +21421,11 @@ tsubst_lambda_expr (tree t, tree args, tsubst_flags_t complain, tree in_decl)
       if (b->kind == sk_contract)
 	return t;
 
+  /* A lambda in a postcondition predicate that rebuild_postconditions
+     substitutes once the return type is deduced, with these arguments.  */
+  bool rebuilding = (deduced_result_rebuild_args
+		     && args == deduced_result_rebuild_args);
+
   args = add_extra_args (LAMBDA_EXPR_EXTRA_ARGS (t), args, complain, in_decl);
   if (processing_template_decl
       && (!in_template_context || (complain & tf_partial)
@@ -21543,12 +21548,21 @@ tsubst_lambda_expr (tree t, tree args, tsubst_flags_t complain, tree in_decl)
       return error_mark_node;
     }
 
-  if (LAMBDA_EXPR_EXTRA_SCOPE (t)
-      /* When evaluating a concept we instantiate any lambda bodies
-	 in the context of the evaluation.  For ABI reasons don't
-	 record a scope for this instantiated lambda so we don't
-	 throw off the scope counter.  */
-      && TREE_CODE (LAMBDA_EXPR_EXTRA_SCOPE (t)) != CONCEPT_DECL)
+  if (rebuilding)
+    {
+      /* Keep the pattern's mangling scope as well as its numbers (below).  */
+      if (tree scope = LAMBDA_EXPR_EXTRA_SCOPE (t))
+	{
+	  LAMBDA_EXPR_EXTRA_SCOPE (r) = scope;
+	  maybe_key_decl (scope, TYPE_NAME (type));
+	}
+    }
+  else if (LAMBDA_EXPR_EXTRA_SCOPE (t)
+	   /* When evaluating a concept we instantiate any lambda bodies
+	      in the context of the evaluation.  For ABI reasons don't
+	      record a scope for this instantiated lambda so we don't
+	      throw off the scope counter.  */
+	   && TREE_CODE (LAMBDA_EXPR_EXTRA_SCOPE (t)) != CONCEPT_DECL)
     record_lambda_scope (r);
   if (TYPE_NAMESPACE_SCOPE_P (TREE_TYPE (t)))
     /* If we're pushed into another scope (PR105652), fix it.  */
@@ -21556,7 +21570,16 @@ tsubst_lambda_expr (tree t, tree args, tsubst_flags_t complain, tree in_decl)
       = TYPE_CONTEXT (TREE_TYPE (t));
   DECL_SOURCE_LOCATION (TYPE_NAME (type))
     = DECL_SOURCE_LOCATION (TYPE_NAME (TREE_TYPE (t)));
-  record_lambda_scope_discriminator (r);
+  /* A lambda in a postcondition predicate that is rebuilt once the return
+     type is deduced (rebuild_postconditions) was numbered when the predicate
+     was parsed; that pattern is never emitted, so its instantiation keeps
+     the pattern's numbers instead of taking new ones, and its mangled name
+     is the one the pattern would have had.  */
+  if (rebuilding)
+    LAMBDA_EXPR_SCOPE_ONLY_DISCRIMINATOR (r)
+      = LAMBDA_EXPR_SCOPE_ONLY_DISCRIMINATOR (t);
+  else
+    record_lambda_scope_discriminator (r);
 
   /* Do this again now that LAMBDA_EXPR_EXTRA_SCOPE is set.  */
   determine_visibility (TYPE_NAME (type));
@@ -21624,7 +21647,11 @@ tsubst_lambda_expr (tree t, tree args, tsubst_flags_t complain, tree in_decl)
 	  goto out;
 	}
       finish_member_declaration (inst);
-      record_lambda_scope_sig_discriminator (r, inst);
+      if (rebuilding)
+	LAMBDA_EXPR_SCOPE_SIG_DISCRIMINATOR (r)
+	  = LAMBDA_EXPR_SCOPE_SIG_DISCRIMINATOR (t);
+      else
+	record_lambda_scope_sig_discriminator (r, inst);
 
       tree fn = oldtmpl ? DECL_TEMPLATE_RESULT (inst) : inst;
 

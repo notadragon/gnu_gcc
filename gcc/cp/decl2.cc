@@ -6575,6 +6575,16 @@ bool
 decl_dependent_p (tree decl)
 {
   tree orig_decl = decl;
+  /* A local declared in a statement expression in the predicate of a
+     postcondition whose result type is undeduced, parsed outside any other
+     template with the result's placeholder as its only template parameter
+     (cp_parser_begin_deduced_result_predicate), which its function does not
+     have: its type can depend on the result's.  */
+  if (VAR_P (decl)
+      && processing_template_decl
+      && deduced_result_template_parms_p ()
+      && DECL_FUNCTION_SCOPE_P (decl))
+    return true;
   if (DECL_FUNCTION_SCOPE_P (decl)
       || TREE_CODE (decl) == CONST_DECL
       || TREE_CODE (decl) == USING_DECL

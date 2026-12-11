@@ -3780,6 +3780,57 @@ make_postcondition_variable (cp_expr id)
   return make_postcondition_variable (id, make_auto ());
 }
 
+/* While rebuild_postconditions substitutes a predicate parsed with its
+   result's placeholder as a template parameter, the template arguments it
+   substitutes (deduced_result_template_args), and otherwise NULL_TREE:
+   tsubst_lambda_expr then gives each lambda it instantiates its pattern's
+   mangling discriminators.  */
+
+GTY(()) tree deduced_result_rebuild_args;
+
+/* True if the template parameters are those
+   cp_parser_begin_deduced_result_predicate gives the predicate of a
+   postcondition whose result's type is a placeholder, outside any other
+   template: one list, whose only parameter is that placeholder.  */
+
+bool
+deduced_result_template_parms_p ()
+{
+  if (!current_template_parms || TMPL_PARMS_DEPTH (current_template_parms) != 1)
+    return false;
+  tree parms = INNERMOST_TEMPLATE_PARMS (current_template_parms);
+  if (TREE_VEC_LENGTH (parms) != 1)
+    return false;
+  tree parm = TREE_VEC_ELT (parms, 0);
+  return (parm != error_mark_node
+	  && TREE_CODE (TREE_VALUE (parm)) == TYPE_DECL
+	  && is_auto (TREE_TYPE (TREE_VALUE (parm))));
+}
+
+/* The template arguments for the predicate of a postcondition whose result
+   name RESULT was parsed with its placeholder type as a template parameter
+   (cp_parser_begin_deduced_result_predicate), given the function's deduced
+   return type TYPE: the placeholder's argument is TYPE with the declarators
+   and qualifiers the result's declared type wraps around the placeholder
+   taken off.  For decltype(auto) that is TYPE itself.  */
+
+static tree
+deduced_result_template_args (tree result, tree type)
+{
+  tree pattern = TREE_TYPE (result);
+  while (INDIRECT_TYPE_P (pattern) && TREE_CODE (type) == TREE_CODE (pattern))
+    {
+      pattern = TREE_TYPE (pattern);
+      type = TREE_TYPE (type);
+    }
+  if (TREE_CODE (pattern) == TEMPLATE_TYPE_PARM)
+    type = cp_build_qualified_type (type, (cp_type_quals (type)
+					   & ~cp_type_quals (pattern)));
+  tree args = make_tree_vec (1);
+  TREE_VEC_ELT (args, 0) = type;
+  return args;
+}
+
 /* Check that the TYPE is valid for a named postcondition variable on
    function decl FNDECL. Emit a diagnostic if it is not.  Returns TRUE if
    the result is OK and false otherwise.  */
@@ -3918,6 +3969,18 @@ rebuild_postconditions (tree fndecl)
       tree newvar = copy_node (oldvar);
       TREE_TYPE (newvar) = type;
 
+      /* A predicate parsed with the result's placeholder as a template
+	 parameter of its own (cp_parser_begin_deduced_result_predicate) is
+	 substituted with the placeholder's deduced type, which instantiates
+	 the lambdas in it as instantiating a function template would.  Any
+	 other is handed the empty argument vector and relies only on the
+	 local identity mappings below.  */
+      bool templated = POSTCONDITION_RESULT_TEMPLATED_P (oldvar);
+      tree args = (templated ? deduced_result_template_args (oldvar, type)
+		   : make_tree_vec (0));
+      auto rebuilding = make_temp_override (deduced_result_rebuild_args,
+					    templated ? args : NULL_TREE);
+
       /* Make parameters and result available for substitution.  */
       local_specialization_stack stack (lss_copy);
       for (tree t = DECL_ARGUMENTS (fndecl); t != NULL_TREE; t = TREE_CHAIN (t))
@@ -3936,7 +3999,7 @@ rebuild_postconditions (tree fndecl)
       bool old_pc = processing_postcondition_predicate;
       processing_postcondition_predicate = true;
 
-      condition = tsubst_expr (condition, make_tree_vec (0),
+      condition = tsubst_expr (condition, args,
 			       tf_warning_or_error, fndecl);
 
       /* Update the contract condition and result.  */
