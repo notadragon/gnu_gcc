@@ -433,6 +433,11 @@ dynamic_dispatch_semantics ()
   auto_vec<int> v;
   for (int s = CES_IGNORE; s <= CES_QUICK; s++)
     v.safe_push (s);
+  if (flag_contracts_p4298)
+    {
+      v.safe_push (CES_NOEXCEPT_OBSERVE);
+      v.safe_push (CES_NOEXCEPT_ENFORCE);
+    }
   return v;
 }
 
@@ -453,6 +458,56 @@ contract_semantic_has_no_runtime_check (uint16_t sem)
    contract is either unchecked, or checked through a terminating entry
    point.  Used to decide whether a compiler-synthesized wrapper function
    (P3097, P3098) can be marked noexcept.  */
+
+static inline bool
+contract_semantic_is_nonthrowing (uint16_t sem)
+{
+  return sem == CES_IGNORE || sem == CES_QUICK || sem == CES_ASSUME
+	 || sem == CES_NOEXCEPT_ENFORCE || sem == CES_NOEXCEPT_OBSERVE
+	 || sem == CES_PROVE || sem == CES_DIAGNOSE;
+}
+
+/* True if every contract in CONTRACTS -- a TREE_VEC from
+   get_fn_contract_specifiers -- has a statically fixed, nonthrowing
+   evaluation semantic: no P3595 dynamic descriptor (CONTRACT_DYNAMIC) and no
+   assertion-control label (CONTRACT_LABEL) that could select a throwing
+   semantic at run time.  FNDECL is the context for
+   ensure_evaluation_semantic.
+
+   If ONLY_KIND is PRECONDITION_STMT or POSTCONDITION_STMT, contracts of the
+   other kind are skipped: the outlined pre and post functions each check one
+   kind.  ERROR_MARK means every contract.
+
+   The semantic is resolved before CONTRACT_DYNAMIC is read, because resolving
+   it is what fills that field in.  Returns false for anything it cannot
+   prove.  */
+
+static bool
+all_contracts_statically_nonthrowing (tree contracts, tree fndecl,
+				      tree_code only_kind = ERROR_MARK)
+{
+  if (!contracts)
+    return true;
+
+  for (tree contract : tree_vec_range (contracts))
+    {
+      /* The .pre function also runs the postconditions' capture
+	 initializers (P3098), which can throw into the handler.  */
+      if (only_kind == PRECONDITION_STMT
+	  && TREE_CODE (contract) == POSTCONDITION_STMT
+	  && POSTCONDITION_CAPTURES (contract))
+	;
+      else if (only_kind != ERROR_MARK && TREE_CODE (contract) != only_kind)
+	continue;
+      contract_evaluation_semantic sem
+	= ensure_evaluation_semantic (contract, fndecl, /*in_ce=*/false);
+      if (CONTRACT_DYNAMIC (contract) || CONTRACT_LABEL (contract))
+	return false;
+      if (!contract_semantic_is_nonthrowing (sem))
+	return false;
+    }
+  return true;
+}
 
 /* Return true if CONTRACT is checked or assumed under the current build
    configuration.  Returns true if either the runtime or the constexpr
@@ -3135,8 +3190,18 @@ build_contract_condition_function (tree fndecl, bool pre)
   else
     adjusted_type = build_function_type (void_type_node, arg_types);
 
-  /* If the original function is noexcept, build a noexcept function.  */
-  if (flag_exceptions && type_noexcept_p (TREE_TYPE (fndecl)))
+  /* If the original function is noexcept, build a noexcept function.
+     Also build a noexcept function (P4298) when every contract this
+     outlined function actually checks -- preconditions, and postconditions
+     with captures to initialize, for the .pre function; postconditions for
+     the .post function -- has a statically nonthrowing semantic, even if the
+     original function itself may throw.  */
+  if (flag_exceptions
+      && (type_noexcept_p (TREE_TYPE (fndecl))
+	  || (flag_contracts_p4298
+	      && all_contracts_statically_nonthrowing
+		   (get_fn_contract_specifiers (fndecl), fndecl,
+		    pre ? PRECONDITION_STMT : POSTCONDITION_STMT))))
     adjusted_type = build_exception_variant (adjusted_type, noexcept_true_spec);
 
   TREE_TYPE (fn) = adjusted_type;
@@ -10577,6 +10642,8 @@ emit_check_for_semantic (tree contract, contract_evaluation_semantic semantic,
       return void_node;
     case CES_ENFORCE:
     case CES_OBSERVE:
+    case CES_NOEXCEPT_ENFORCE:
+    case CES_NOEXCEPT_OBSERVE:
       calls_handler = true;
       break;
     case CES_QUICK:
