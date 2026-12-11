@@ -1172,6 +1172,8 @@ c_cpp_builtins (cpp_reader *pfile)
 	cpp_define (pfile, "__cpp_contracts_message=202612L");
       if (flag_contracts && flag_contracts_p3290)
 	cpp_define (pfile, "__gcc_contracts_p3290=202612L");
+      if (flag_contracts && flag_contracts_p3400)
+	cpp_define (pfile, "__cpp_contracts_labels=202612L");
       /* P4451 raises __cpp_contracts, which the library cannot key on
 	 (another paper may raise it too), so a vendor macro tells <contracts>
 	 to declare its enforced label and raise __cpp_lib_contracts.  */

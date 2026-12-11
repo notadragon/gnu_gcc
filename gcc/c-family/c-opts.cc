@@ -1345,6 +1345,11 @@ c_common_post_options (const char **pfilename)
       if (flag_contracts_p3850)
 	SET_OPTION_IF_UNSET (&global_options, &global_options_set,
 			     flag_contracts_p4451, true);
+      /* So does -fcontracts-p3400, which subsumes P4451.  */
+      if (flag_contracts_p3400)
+	SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+			     flag_contracts_p4451, true);
+
   /* EnabledBy unfortunately can't specify value to use if set and
      LangEnabledBy can't specify multiple options with &&.  For -Wunused
      or -Wunused -Wextra we want these to default to 3 unless user specified
