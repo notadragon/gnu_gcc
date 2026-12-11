@@ -1429,7 +1429,6 @@ apply_postconditions (tree fndecl)
     for (tree contract : tree_vec_range (contract_copy))
       {
 	remap_dummy_this (fndecl, &CONTRACT_CONDITION (contract));
-	remap_retval (fndecl, contract);
 	emit_contract_statement (contract);
       }
 }
