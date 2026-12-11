@@ -2575,6 +2575,41 @@ wrap_postconditions_in_retval_cleanup (tree fndecl, tree stmts)
    members if a check exits via an exception, which leaves a destructor
    whose subobjects are still there to destroy ([except.ctor]).  */
 
+static void
+apply_preconditions_in_cdtor (tree fndecl)
+{
+  if (!DECL_DESTRUCTOR_P (fndecl) || !current_class_type
+      || !COMPLETE_TYPE_P (current_class_type))
+    {
+      apply_preconditions (fndecl);
+      return;
+    }
+  tree region = push_stmt_list ();
+  initialize_vtbl_ptrs (current_class_ptr);
+  if (flag_exceptions && !type_noexcept_p (TREE_TYPE (fndecl)))
+    push_base_cleanups (/*eh_only=*/true);
+  apply_preconditions (fndecl);
+  add_stmt (pop_stmt_list (region));
+}
+
+/* Before the postconditions of FNDECL, if it is a constructor whose
+   postcondition checks can exit via an exception: push the cleanups that
+   destroy its complete subobjects (or, delegating, the object) then
+   ([except.ctor]), as an exception from its body would.  */
+
+static void
+push_constructor_postcondition_cleanups (tree fndecl)
+{
+  if (DECL_CONSTRUCTOR_P (fndecl) && flag_exceptions
+      && postconditions_may_throw_p (fndecl))
+    push_base_cleanups (/*eh_only=*/true);
+}
+
+/* Close the statement lists maybe_apply_function_contracts opened inside
+   the user's body: the body of a lambda's capture BIND_EXPR, LAMBDA_BIND,
+   and the operand of the function's EH spec block, EH_SPEC.  Either may be
+   null.  The DECL_SAVED_TREE statement list is left for our caller.  */
+
 }
 
 /* Add contract handling to the function in FNDECL.

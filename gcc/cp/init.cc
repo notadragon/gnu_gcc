@@ -563,6 +563,7 @@ perform_target_ctor (tree init)
   init = build_aggr_init (decl, init, LOOKUP_NORMAL|LOOKUP_DELEGATING_CONS,
 			  tf_warning_or_error);
   finish_expr_stmt (init);
+  cp_function_chain->delegating_ctor = true;
   if (type_build_dtor_call (type))
     {
       tree expr = build_delete (input_location,
@@ -5676,25 +5677,63 @@ build_delete (location_t loc, tree otype, tree addr,
 /* At the beginning of a destructor, push cleanups that will call the
    destructors for our base classes and members.
 
-   Called from begin_destructor_body.  */
+   Called from begin_destructor_body.  With EH_ONLY, push them as cleanups
+   run only when an exception leaves their scope: around a destructor's
+   preconditions, which come before its body, and a constructor's
+   postconditions, which come after the subobjects are complete
+   ([except.ctor]).  In a delegating constructor the object itself is
+   complete, and is destroyed whole, as perform_target_ctor arranges for
+   its body.  */
 
 void
-push_base_cleanups (void)
+push_base_cleanups (bool eh_only)
 {
   tree binfo, base_binfo;
   int i;
   tree member;
   tree expr;
   vec<tree, va_gc> *vbases;
+  bool ctor_p = DECL_CONSTRUCTOR_P (current_function_decl);
+
+  if (ctor_p && cp_function_chain->delegating_ctor)
+    {
+      gcc_checking_assert (eh_only);
+      tree type = current_class_type;
+      if (!type_build_dtor_call (type)
+	  || !TYPE_HAS_NONTRIVIAL_DESTRUCTOR (type))
+	return;
+      expr = build_delete (input_location, type, current_class_ref,
+			   sfk_complete_destructor,
+			   LOOKUP_NORMAL|LOOKUP_NONVIRTUAL|LOOKUP_DESTRUCTOR,
+			   0, tf_warning_or_error);
+      if (DECL_HAS_IN_CHARGE_PARM_P (current_function_decl))
+	expr = build_if_in_charge (expr,
+				   build_delete (input_location, type,
+						 current_class_ref,
+						 sfk_base_destructor,
+						 LOOKUP_NORMAL
+						 |LOOKUP_NONVIRTUAL
+						 |LOOKUP_DESTRUCTOR,
+						 0, tf_warning_or_error));
+      if (expr != error_mark_node)
+	push_cleanup (NULL_TREE, expr, true);
+      return;
+    }
 
   /* Run destructors for all virtual baseclasses.  */
   if (!ABSTRACT_CLASS_TYPE_P (current_class_type)
-      && CLASSTYPE_VBASECLASSES (current_class_type))
+      && CLASSTYPE_VBASECLASSES (current_class_type)
+      && (!ctor_p || DECL_HAS_IN_CHARGE_PARM_P (current_function_decl)))
     {
-      tree cond = (condition_conversion
-		   (build2 (BIT_AND_EXPR, integer_type_node,
-			    current_in_charge_parm,
-			    integer_two_node)));
+      /* A constructor constructed them if it is in charge; a destructor
+	 destroys them if bit 1 of its in-charge parameter says so.  */
+      tree cond = (ctor_p
+		   ? build2 (NE_EXPR, boolean_type_node,
+			     current_in_charge_parm, integer_zero_node)
+		   : condition_conversion
+		       (build2 (BIT_AND_EXPR, integer_type_node,
+				current_in_charge_parm,
+				integer_two_node)));
 
       /* The CLASSTYPE_VBASECLASSES vector is in initialization
 	 order, which is also the right order for pushing cleanups.  */
@@ -5714,7 +5753,7 @@ push_base_cleanups (void)
 		{
 		  expr = build3 (COND_EXPR, void_type_node, cond,
 				 expr, void_node);
-		  finish_decl_cleanup (NULL_TREE, expr);
+		  push_cleanup (NULL_TREE, expr, eh_only);
 		}
 	    }
 	}
@@ -5734,7 +5773,7 @@ push_base_cleanups (void)
 					LOOKUP_NORMAL | LOOKUP_NONVIRTUAL,
                                         tf_warning_or_error);
       if (TYPE_HAS_NONTRIVIAL_DESTRUCTOR (BINFO_TYPE (base_binfo)))
-	finish_decl_cleanup (NULL_TREE, expr);
+	push_cleanup (NULL_TREE, expr, eh_only);
     }
 
   /* Don't automatically destroy union members.  */
@@ -5763,7 +5802,7 @@ push_base_cleanups (void)
 			       LOOKUP_NONVIRTUAL|LOOKUP_DESTRUCTOR|LOOKUP_NORMAL,
 			       0, tf_warning_or_error);
 	  if (TYPE_HAS_NONTRIVIAL_DESTRUCTOR (this_type))
-	    finish_decl_cleanup (NULL_TREE, expr);
+	    push_cleanup (NULL_TREE, expr, eh_only);
 	}
     }
 }

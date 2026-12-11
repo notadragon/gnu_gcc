@@ -8039,7 +8039,7 @@ extern tree build_vec_init			(tree, tree, tree, bool, int,
 extern tree build_delete			(location_t, tree, tree,
 						 special_function_kind,
 						 int, int, tsubst_flags_t);
-extern void push_base_cleanups			(void);
+extern void push_base_cleanups			(bool = false);
 extern tree build_vec_delete			(location_t, tree, tree,
 						 special_function_kind, int,
 						 tsubst_flags_t);
