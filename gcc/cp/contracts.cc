@@ -1207,6 +1207,56 @@ add_post_condition_fn_call (tree fndecl)
   tree call = build_thunk_like_call (DECL_POST_FN (fndecl),
 				     args->length (), args->address ());
   finish_expr_stmt (call);
+/* Give each temporary in *COND, a predicate copied for emission, a
+   variable of its own.  copy_tree_body_r copies a TARGET_EXPR but keeps
+   its slot, which is not one of the function's automatic variables, so
+   every copy of one predicate would share it.  A function defined in the
+   translation unit checks its own precondition, and under caller-side
+   checking its wrapper checks a copy of the same predicate (each, with
+   -fcontract-checks-outlined, in a check function of its own); the second
+   of the two to be gimplified then meets a slot that is already declared,
+   and gimple_add_tmp_var fails (GCC-1041).  The closure object of a lambda
+   called in the predicate is such a temporary.
+
+   The copy keeps the slot's DECL_CONTEXT: gimplifying the TARGET_EXPR
+   places it in the function that emits it.  */
+
+static void
+remap_predicate_temporaries (tree *cond)
+{
+  hash_map<tree, tree> slots;
+  auto collect = [] (tree *tp, int *, void *data) -> tree
+    {
+      if (TREE_CODE (*tp) != TARGET_EXPR || !VAR_P (TARGET_EXPR_SLOT (*tp)))
+	return NULL_TREE;
+      auto map = static_cast<hash_map<tree, tree> *> (data);
+      tree slot = TARGET_EXPR_SLOT (*tp);
+      if (!map->get (slot))
+	{
+	  tree copy = copy_decl (slot);
+	  DECL_CHAIN (copy) = NULL_TREE;
+	  DECL_SEEN_IN_BIND_EXPR_P (copy) = false;
+	  map->put (slot, copy);
+	}
+      return NULL_TREE;
+    };
+  walk_tree_without_duplicates (cond, collect, &slots);
+  if (slots.is_empty ())
+    return;
+
+  /* The copy walk copied every node on the way to a use of a slot, so the
+     uses can be replaced in place.  Not walk_tree_without_duplicates: that
+     would skip every use of a slot after the first.  */
+  auto replace = [] (tree *tp, int *walk_subtrees, void *data) -> tree
+    {
+      if (TYPE_P (*tp))
+	*walk_subtrees = 0;
+      else if (VAR_P (*tp))
+	if (tree *copy = static_cast<hash_map<tree, tree> *> (data)->get (*tp))
+	  *tp = *copy;
+      return NULL_TREE;
+    };
+  walk_tree (cond, replace, &slots, NULL);
 }
 
 /* Copy (possibly a sub-set of) contracts from CONTRACTS on FNDECL.  */
@@ -1280,6 +1330,7 @@ copy_contracts_list (tree contracts, tree fndecl,
       /* We're not inside any EH region.  */
       id.eh_lp_nr = 0;
       walk_tree (&CONTRACT_CONDITION (c), copy_tree_body_r, &id, NULL);
+      remap_predicate_temporaries (&CONTRACT_CONDITION (c));
 
       CONTRACT_COMMENT (c) = copy_node (CONTRACT_COMMENT (c));
 
@@ -1581,10 +1632,16 @@ remap_contract (tree src, tree dst, tree contract, bool duplicate_p)
 	}
     }
 
-  if (!do_remap)
+  /* An outlined check function gets a copy of the predicate even when no
+     parameter needs remapping, so that it owns its temporaries.  */
+  if (!do_remap && duplicate_p)
     return;
 
   walk_tree (&CONTRACT_CONDITION (contract), copy_tree_body_r, &id, NULL);
+
+  /* A copy for an outlined check function is emitted there (GCC-1041).  */
+  if (!duplicate_p)
+    remap_predicate_temporaries (&CONTRACT_CONDITION (contract));
 }
 
 /* Returns a copy of SOURCE contracts where any references to SOURCE's
