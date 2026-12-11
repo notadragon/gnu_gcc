@@ -6,8 +6,7 @@
 // then the type of the expression is const T
 // This tests modifications to the constified things
 // { dg-do run { target c++23 } }
-// { dg-additional-options "-fcontracts -fcontract-evaluation-semantic=observe -O2 -g" }
-// { dg-xfail-run-if "PRXXXXXX" { *-*-* } { "-fcontract-checks-outlined" } "" }
+// { dg-additional-options "-fcontracts -fcontract-evaluation-semantic=observe -O2 -g -Wno-c++26-extensions" }
 // { dg-skip-if "requires hosted libstdc++ for stdc++exp" { ! hostedlib } }
 
 #include <cassert>
