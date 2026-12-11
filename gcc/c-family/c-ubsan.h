@@ -30,5 +30,6 @@ extern bool ubsan_array_ref_instrumented_p (const_tree);
 extern void ubsan_maybe_instrument_array_ref (tree *, bool);
 extern void ubsan_maybe_instrument_reference (tree *);
 extern void ubsan_maybe_instrument_member_call (tree, bool);
+extern tree ubsan_maybe_instrument_ptrmem_object (location_t, tree);
 
 #endif  /* GCC_C_UBSAN_H  */
