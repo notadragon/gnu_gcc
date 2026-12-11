@@ -1201,6 +1201,44 @@ store_init_value (tree decl, tree init, vec<tree, va_gc>** cleanups, int flags)
 }
 
 
+/* Whether converting INIT, of type FTYPE and not yet folded, to TYPE is
+   narrowing for some value of INIT: if not, check_narrowing needs nothing
+   from its value.  The cases are check_narrowing's.  */
+
+static bool
+narrowing_possible_p (tree type, tree ftype, tree init)
+{
+  if (CP_INTEGRAL_TYPE_P (type) && SCALAR_FLOAT_TYPE_P (ftype))
+    return true;
+  if (INTEGRAL_OR_ENUMERATION_TYPE_P (ftype) && CP_INTEGRAL_TYPE_P (type))
+    {
+      if (TREE_CODE (ftype) == ENUMERAL_TYPE)
+	ftype = ENUM_UNDERLYING_TYPE (ftype);
+      tree op = init;
+      while (CONVERT_EXPR_P (op))
+	op = TREE_OPERAND (op, 0);
+      if (is_bitfield_expr_with_lowered_type (op)
+	  && TYPE_PRECISION (TREE_TYPE (op)) < TYPE_PRECISION (ftype))
+	ftype = TREE_TYPE (op);
+      return (tree_int_cst_lt (TYPE_MAX_VALUE (type), TYPE_MAX_VALUE (ftype))
+	      || tree_int_cst_lt (TYPE_MIN_VALUE (ftype),
+				  TYPE_MIN_VALUE (type)));
+    }
+  if (SCALAR_FLOAT_TYPE_P (ftype) && SCALAR_FLOAT_TYPE_P (type))
+    return ((extended_float_type_p (ftype) || extended_float_type_p (type))
+	    ? cp_compare_floating_point_conversion_ranks (ftype, type) >= 2
+	    : ((same_type_p (ftype, long_double_type_node)
+		&& (same_type_p (type, double_type_node)
+		    || same_type_p (type, float_type_node)))
+	       || (same_type_p (ftype, double_type_node)
+		   && same_type_p (type, float_type_node))
+	       || TYPE_PRECISION (type) < TYPE_PRECISION (ftype)));
+  if (INTEGRAL_OR_ENUMERATION_TYPE_P (ftype) && SCALAR_FLOAT_TYPE_P (type))
+    return true;
+  return (TREE_CODE (type) == BOOLEAN_TYPE
+	  && (TYPE_PTR_P (ftype) || TYPE_PTRMEM_P (ftype)));
+}
+
 /* Give diagnostic about narrowing conversions within { }, or as part of
    a converted constant expression.  If CONST_ONLY, only check
    constants.  */
@@ -1235,7 +1273,23 @@ check_narrowing (tree type, tree init, tsubst_flags_t complain,
 
   /* Even non-dependent expressions can still have template
      codes like CAST_EXPR, so use *_non_dependent_expr to cope.  */
-  init = fold_non_dependent_expr (init, complain, /*manifest*/true);
+  {
+    /* Whether the source is a constant decides whether the conversion
+       narrows, and a contract never makes it non-constant: a contract
+       violation in an evaluation that otherwise completes is diagnosed, as
+       for an array bound, and the value decides.  So it is too where the
+       check does not complain, in the immediate context of a substitution
+       of template arguments: the violation is reported and the substitution
+       succeeds.  A conversion that cannot narrow needs nothing from the
+       value: its contract violations are not diagnosed here, but by the
+       construct's own evaluation where that is manifestly
+       constant-evaluated.  */
+    contract_trial_sentinel ct (flag_contracts
+				&& narrowing_possible_p (type, ftype, init)
+				? contract_trial::constant
+				: contract_trial::quiet);
+    init = fold_non_dependent_expr (init, complain, /*manifest*/true);
+  }
   if (init == error_mark_node)
     return ok;
 

@@ -13631,7 +13631,13 @@ compute_array_index_type_loc (location_t name_loc, tree name, tree size,
 	  size = build_converted_constant_expr (size_type_node, size, complain);
 	  /* Pedantically a constant expression is required here and so
 	     __builtin_is_constant_evaluated () should fold to true if it
-	     is successfully folded into a constant.  */
+	     is successfully folded into a constant.  A contract never makes
+	     the bound non-constant: a contract violation in an evaluation that
+	     otherwise completes is diagnosed and the value is the bound, so
+	     the array is not a VLA, and a substitution does not fail.  */
+	  contract_trial_sentinel ct (flag_contracts
+				      ? contract_trial::constant
+				      : contract_trial::none);
 	  size = fold_non_dependent_expr (size, complain,
 					  /*manifestly_const_eval=*/true);
 

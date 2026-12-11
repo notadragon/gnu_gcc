@@ -53,7 +53,8 @@ do {									\
 static HOST_WIDE_INT find_array_ctor_elt (tree ary, tree dindex,
 					  bool insert = false);
 static int array_index_cmp (tree key, tree index);
-static bool check_for_failed_contracts (const constexpr_ctx *ctx);
+static bool check_for_failed_contracts (const constexpr_ctx *ctx, tree stmt,
+					bool non_const, tree exception);
 
 /* Returns true iff FUN is an instantiation of a constexpr function
    template or a defaulted constexpr function.  */
@@ -1180,6 +1181,10 @@ enum constexpr_switch_state {
   css_default_processing
 };
 
+/* At most this many contract violations are reported individually for one
+   evaluation; any beyond are summarised as a count.  */
+static const unsigned constexpr_contract_violation_limit = 8;
+
 /* The constexpr expansion context part which needs one instance per
    cxx_eval_outermost_constant_expr invocation.  VALUES is a map of values of
    variables initialized within the expression.  */
@@ -1222,12 +1227,38 @@ public:
   unsigned heap_dealloc_count;
   /* Number of uncaught exceptions.  */
   unsigned uncaught_exceptions;
-  /* A contract statement that failed or was not constant, we only store the
-     first one that fails.  */
+  /* A contract statement that failed or was not constant.  Holds the
+     representative violation: a terminating (enforce) one if any was seen,
+     otherwise the first non-terminating (observe) one.  Non-null means some
+     violation was recorded; whether it is terminating decides whether the
+     evaluation is ill-formed.  */
   tree contract_statement;
   /* [basic.contract.eval]/7.3 if this expression would otherwise be constant
      then a non-const contract makes the program ill-formed.  */
   bool contract_condition_non_const;
+  /* True in the evaluation cxx_eval_outermost_constant_expr repeats to
+     diagnose the contract violations an otherwise constant evaluation
+     recorded: each is diagnosed as it is evaluated, in its call context.  */
+  bool contract_diagnose;
+  /* The contract statements diagnosed in this evaluation; the same assertion
+     violated again (in a loop, say) is one violation.  */
+  auto_vec<tree> contract_diagnosed;
+  /* Count of violations beyond constexpr_contract_violation_limit, which are
+     not diagnosed individually.  */
+  unsigned contract_extra_violations;
+  /* Where the outermost expression being evaluated is, which identifies the
+     construct a contract violation is reported for.  */
+  location_t contract_outer_loc;
+  /* The depth of the call stack when the outermost evaluation began: the
+     call there is the outermost one a contract violation is found in.  */
+  unsigned contract_call_base;
+  /* True in the evaluation repeated to diagnose a contract_trial::constant
+     trial, or a manifestly constant evaluation in the immediate context of
+     a substitution, which is treated as one.  */
+  bool contract_constant_trial;
+  /* True once a contract violation in this evaluation was not found before
+     in a substitution (see contract_report_key).  */
+  bool contract_unkept;
   /* Some metafunctions aren't dependent just on their arguments, but also
      on various other dependencies, e.g. has_identifier on a function parameter
      reflection can change depending on further declarations of corresponding
@@ -1249,7 +1280,29 @@ public:
       rollback (nullptr),
       consteval_block (NULL_TREE), heap_dealloc_count (0),
       uncaught_exceptions (0), contract_statement (NULL_TREE),
-      contract_condition_non_const (false), state_dependent (false) {}
+      contract_condition_non_const (false), contract_diagnose (false),
+      contract_extra_violations (0),
+      contract_outer_loc (UNKNOWN_LOCATION), contract_call_base (0),
+      contract_constant_trial (false), contract_unkept (false),
+      state_dependent (false) {}
+
+  /* Record a contract violation found during constant evaluation.  T is the
+     contract statement; NON_CONST is true if its condition was not a constant
+     expression (false if it was constant but evaluated to false, or exited
+     via an exception).  Keeps CONTRACT_STATEMENT as the representative
+     violation, preferring a terminating one so that, where evaluation goes
+     on past a terminating violation, a later non-terminating one cannot mask
+     it.  */
+  void record_contract_violation (tree t, bool non_const)
+  {
+    if (!contract_statement
+	|| (contract_constexpr_terminating_p (t)
+	    && !contract_constexpr_terminating_p (contract_statement)))
+      {
+	contract_statement = t;
+	contract_condition_non_const = non_const;
+      }
+  }
 
   bool is_outside_lifetime (tree t)
   {
@@ -2057,6 +2110,23 @@ discard_contract_predicate_allocations (const constexpr_ctx *ctx,
 	ctx->global->heap_dealloc_count++;
       }
   return first;
+}
+
+static tree
+discard_contract_predicate_exception (const constexpr_ctx *ctx, tree exc,
+				      unsigned heap_start)
+{
+  tree type = strip_array_types (TREE_TYPE (exc));
+  tree what = NULL_TREE;
+  if (ctx->manifestly_const_eval == mce_true)
+    if (char *str = exception_what_str (ctx, exc))
+      {
+	what = build_string (strlen (str) + 1, str);
+	free (str);
+      }
+  --ctx->global->uncaught_exceptions;
+  discard_contract_predicate_allocations (ctx, heap_start);
+  return build_tree_list (what, type);
 }
 
 /* Kinds of __cxa_* functions (and a few other EH related ones) we handle as
@@ -11673,12 +11743,18 @@ cxx_eval_constant_expression (const constexpr_ctx *ctx, tree t,
     case POSTCONDITION_STMT:
       {
 	r = void_node;
-	/* Only record the first fail, and do not go further is the semantic
-	   is 'ignore'.  */
+	/* Populate the constexpr semantic slot lazily.  */
+	ensure_evaluation_semantic (t, cxx_constexpr_caller (ctx),
+				    /*in_ce=*/true);
+	/* Only record the first terminating fail, and do not go further if the
+	   semantic is 'ignore'.  The evaluation that diagnoses goes on past a
+	   terminating violation, so that every violation is reported.  */
 	if (*non_constant_p
 	    || (ctx->global->contract_statement
-		&& contract_terminating_p (ctx->global->contract_statement))
-	    || contract_ignored_p (t))
+		&& (contract_constexpr_terminating_p
+		    (ctx->global->contract_statement))
+		&& !ctx->global->contract_diagnose)
+	    || contract_constexpr_ignored_p (t))
 	  break;
 
 	/* A named-result postcondition refers to a synthetic result variable
@@ -11711,6 +11787,7 @@ cxx_eval_constant_expression (const constexpr_ctx *ctx, tree t,
 	tree cond = CONTRACT_CONDITION (t);
 	bool ctrct_non_const_p = !potential_rvalue_constant_expression (cond);
 	tree eval = boolean_true_node;
+	tree exc_report = NULL_TREE;
 	if (!ctrct_non_const_p)
  	  {
 	    /* We need to evaluate and stash the result of this here, since
@@ -11718,6 +11795,7 @@ cxx_eval_constant_expression (const constexpr_ctx *ctx, tree t,
 	       containing expression is otherwise const.  */
 	    bool ctrct_overflow_p = false;
 	    tree jmp_target = NULL_TREE;
+	    unsigned heap_start = ctx->global->heap_vars.length ();
 	    constexpr_ctx new_ctx = *ctx;
 	    new_ctx.quiet = true;
 	    /* [basic.contract.eval] permits an evaluation that yields the
@@ -11731,20 +11809,34 @@ cxx_eval_constant_expression (const constexpr_ctx *ctx, tree t,
 	    eval = (cxx_eval_constant_expression
 		    (&new_ctx, cond, vc_prvalue, &ctrct_non_const_p,
 		     &ctrct_overflow_p, &jmp_target));
+	    /* Exited via an exception: end it before the rollback, while the
+	       exception object still has its value.  */
+	    if (throws (&jmp_target))
+	      exc_report
+		= discard_contract_predicate_exception (&new_ctx, jmp_target,
+							heap_start);
+	    /* No value, without exiting via an exception: not a constant
+	       either.  */
+	    else if (!eval)
+	      ctrct_non_const_p = true;
+	    /* A predicate that leaves storage it allocated undeallocated is
+	       not a core constant expression ([expr.const]), so that is a
+	       contract violation too (DECISIONS.md E232); the storage goes
+	       with the predicate's other effects.  */
+	    else if (discard_contract_predicate_allocations (&new_ctx,
+							     heap_start))
+	      ctrct_non_const_p = true;
 	  }
 
-	/* Not a constant or check failed.  */
-	if (ctrct_non_const_p || integer_zerop (eval))
+	/* Not a constant, exited via an exception, or check failed.  */
+	if (ctrct_non_const_p || exc_report || integer_zerop (eval))
  	  {
- 	    ctx->global->contract_statement = t;
-	    ctx->global->contract_condition_non_const = ctrct_non_const_p;
+	    ctx->global->record_contract_violation (t, ctrct_non_const_p);
+	    /* If diagnosing, do it while we have the cx_call_context.  */
+	    if (ctx->global->contract_diagnose)
+	      check_for_failed_contracts (ctx, t, ctrct_non_const_p,
+					  exc_report);
 	  }
-
-	/* If diagnosing, do it while we have the cx_call_context.  */
-	if (!ctx->quiet
-	    && check_for_failed_contracts (ctx))
-	  /* And for a terminating semantic, stop evaluating.  */
-	  *non_constant_p = true;
       }
       break;
 
@@ -11950,59 +12042,389 @@ mark_non_constant (tree t)
   return t;
 }
 
-/* If we have a successful constant evaluation, now check whether there is
-   a failed or non-constant contract that would invalidate this.  */
+/* Identifies a contract violation already reported: the assertion's location,
+   that of the outermost expression it was found in, and the function that
+   expression is in -- or, for one found while substituting template
+   arguments or instantiating a templated declaration, the template and its
+   arguments in place of the function, so that each instantiation reports
+   its own, but a signature substituted again (for another call, for the
+   instantiation of the definition, or to print the context of a diagnostic)
+   does not report it again.  */
+
+struct contract_report_key
+{
+  location_t stmt_loc;
+  location_t outer_loc;
+  int fn_uid;
+  /* One more than the index in contract_report_substitutions of the
+     substitution the violation was found in, or zero.  */
+  unsigned subst;
+  /* Whether it was found in the immediate context of a substitution, where
+     the evaluation keeps its value; not part of the key.  The instantiation
+     of a function template's definition substitutes its signature again,
+     outside the immediate context of a substitution, and an evaluation there
+     whose every violation a substitution of that signature reported keeps its
+     value too: the same expression, in the same specialization, has the
+     same value.  */
+  bool kept;
+
+  bool operator== (const contract_report_key &o) const
+  {
+    return (stmt_loc == o.stmt_loc && outer_loc == o.outer_loc
+	    && fn_uid == o.fn_uid && subst == o.subst);
+  }
+};
+
+/* The substitutions contract violations were found in: TREE_LISTs of the
+   most general template and a copy of its full arguments as they were
+   then.  */
+static GTY(()) vec<tree, va_gc> *contract_report_substitutions;
+
+/* True if the innermost template instantiation level is a substitution of
+   template arguments (for overload resolution, an alias template, partial
+   specialization matching or constraint satisfaction) rather than the
+   instantiation of a definition: an expression evaluated there is in the
+   immediate context of that substitution.  */
 
 static bool
-check_for_failed_contracts (const constexpr_ctx *ctx)
+contract_in_substitution_p ()
 {
-  constexpr_global_ctx *const global_ctx = ctx->global;
-  if (!flag_contracts || !global_ctx->contract_statement)
-    return false;
+  tinst_level *level = current_instantiation ();
+  return level && level->list_p ();
+}
 
-  location_t loc = EXPR_LOCATION (global_ctx->contract_statement);
-  tree cond = CONTRACT_CONDITION (global_ctx->contract_statement);
-  loc = cp_expr_loc_or_loc (cond, loc);
-  enum diagnostics::kind kind;
-  bool error = false;
-  /* [intro.compliance.general]/2.3.4. */
-  /* [basic.contract.eval]/8. */
-  if (ctx->manifestly_const_eval != mce_true)
+/* A copy of the template arguments ARGS that later deduction, which fills
+   in a vector of arguments in place, cannot change.  */
+
+static tree
+copy_contract_substitution_args (tree args)
+{
+  if (!args || TREE_CODE (args) != TREE_VEC)
+    return args;
+  tree copy = copy_node (args);
+  for (int i = 0; i < TREE_VEC_LENGTH (copy); ++i)
+    TREE_VEC_ELT (copy, i)
+      = copy_contract_substitution_args (TREE_VEC_ELT (copy, i));
+  return copy;
+}
+
+/* True if the template arguments A and B can be those of one substitution:
+   equal wherever both have an argument.  Deduction substitutes the
+   explicitly specified arguments first, and default arguments while the
+   rest are still being deduced, so the same expression can be evaluated
+   with a vector that is only partly filled in and again with the whole.  */
+
+static bool
+contract_substitution_args_match (tree a, tree b)
+{
+  if (!a || !b)
+    return true;
+  if (TREE_CODE (a) != TREE_VEC || TREE_CODE (b) != TREE_VEC)
+    return (TREE_CODE (a) != TREE_VEC && TREE_CODE (b) != TREE_VEC
+	    && template_args_equal (a, b));
+  int n = MIN (TREE_VEC_LENGTH (a), TREE_VEC_LENGTH (b));
+  for (int i = 0; i < n; ++i)
+    if (!contract_substitution_args_match (TREE_VEC_ELT (a, i),
+					   TREE_VEC_ELT (b, i)))
+      return false;
+  return true;
+}
+
+/* The subst field of a contract_report_key for a violation found now: zero
+   outside the substitution of template arguments or the instantiation of a
+   templated declaration or class.  The instantiation of a function
+   template's definition substitutes its signature again, and that of a
+   class its partial specialization's arguments, so each is identified by
+   the template substituted into and its full arguments.  */
+
+static unsigned
+contract_report_substitution ()
+{
+  tinst_level *level = current_instantiation ();
+  if (!level)
+    return 0;
+  tree tmpl, args;
+  if (level->list_p ())
     {
-      /* When !MCE, silently return not constant.  */
-      return true;
-    }
-  else if (contract_terminating_p (global_ctx->contract_statement))
-    {
-      kind = diagnostics::kind::error;
-      error = true;
+      tree node = level->get_node ();
+      tmpl = TREE_PURPOSE (node);
+      args = TREE_VALUE (node);
+      if (TREE_CODE (tmpl) != TEMPLATE_DECL || !args
+	  || TREE_CODE (args) != TREE_VEC)
+	return 0;
+      tree gen = most_general_template (tmpl);
+      if (gen && gen != tmpl)
+	{
+	  if (TMPL_ARGS_DEPTH (args)
+	      < TMPL_PARMS_DEPTH (DECL_TEMPLATE_PARMS (gen)))
+	    {
+	      tree result = DECL_TEMPLATE_RESULT (tmpl);
+	      if (!DECL_LANG_SPECIFIC (result) || !DECL_TEMPLATE_INFO (result))
+		return 0;
+	      args = add_outermost_template_args (DECL_TI_ARGS (result), args);
+	    }
+	  tmpl = gen;
+	}
     }
   else
-    kind = diagnostics::kind::warning;
+    {
+      /* A templated declaration or class being instantiated: a class
+	 instantiated from a partial specialization substitutes into that,
+	 as matching it did.  */
+      tree d = level->maybe_get_node ();
+      tree tinfo = d && (DECL_P (d) || TYPE_P (d)) ? get_template_info (d)
+						    : NULL_TREE;
+      if (!tinfo || TREE_CODE (TI_TEMPLATE (tinfo)) != TEMPLATE_DECL)
+	return 0;
+      if (tree partial = TI_PARTIAL_INFO (tinfo))
+	{
+	  tmpl = TI_TEMPLATE (partial);
+	  args = TI_ARGS (partial);
+	}
+      else
+	{
+	  tmpl = most_general_template (TI_TEMPLATE (tinfo));
+	  args = TI_ARGS (tinfo);
+	}
+      if (!tmpl || !args)
+	return 0;
+    }
+  unsigned i;
+  tree s;
+  FOR_EACH_VEC_SAFE_ELT (contract_report_substitutions, i, s)
+    if (TREE_PURPOSE (s) == tmpl
+	&& contract_substitution_args_match (TREE_VALUE (s), args))
+      return i + 1;
+  vec_safe_push (contract_report_substitutions,
+		 tree_cons (tmpl, copy_contract_substitution_args (args),
+			    NULL_TREE));
+  return contract_report_substitutions->length ();
+}
 
-  auto_diagnostic_group d;
+/* The contract violations reported so far in this translation unit.  */
+static vec<contract_report_key> reported_contract_violations;
 
+/* The contract violations a contract_trial::constant trial reported, keyed
+   by the location of the outermost call each was found in in place of the
+   outermost expression's.  The trial evaluates a part of a construct (the
+   source of a braced initializer, for the narrowing check, or an array
+   bound); where the construct is manifestly constant-evaluated, its own
+   evaluation reaches the same call (or a copy of it) from a different
+   outermost expression, and two trials can reach the same call (the
+   narrowing check of an array bound's conversion and the bound's own
+   evaluation, say).  A substitution is keyed the same way: it can convert
+   one template argument more than once (for the function type and again
+   for a parameter's declaration), each time from a fresh copy of the
+   expression, and an outermost conversion without a location of its own
+   then takes a different input_location each time.  */
+static vec<contract_report_key> contract_constant_trial_reports;
+
+/* Emit the diagnostic (of severity KIND, at LOC) for a single contract
+   violation STMT found during constant evaluation.  NON_CONST is true when
+   the condition was not a constant expression, false when it was constant
+   but evaluated to false or exited via an exception.  EXCEPTION is non-null
+   in the last case: a TREE_LIST whose TREE_VALUE is the exception's type and
+   whose TREE_PURPOSE is its what () string, if one could be had.  */
+
+static void
+emit_contract_violation_diagnostic (enum diagnostics::kind kind,
+				    location_t loc, tree stmt,
+				    bool non_const, tree exception)
+{
   /* [basic.contract.eval]/7.3 */
-  if (global_ctx->contract_condition_non_const)
+  if (non_const)
     {
       emit_diagnostic (kind, loc, 0, "contract condition is not constant");
+      return;
+    }
+
+  /* [basic.contract.eval]/7.2 */
+  if (exception)
+    {
+      tree type = TREE_VALUE (exception);
+      if (tree what = TREE_PURPOSE (exception))
+	emit_diagnostic (kind, loc, 0,
+			 "contract predicate exited via an exception of type"
+			 " %qT in constant expression; %<what()%>: %qs",
+			 type, TREE_STRING_POINTER (what));
+      else
+	emit_diagnostic (kind, loc, 0,
+			 "contract predicate exited via an exception of type"
+			 " %qT in constant expression", type);
+      return;
+    }
+
+  /* Otherwise, the evaluation was const, but determined to be false.  */
+  tree message = CONTRACT_MESSAGE (stmt);
+  if (message)
+    emit_diagnostic (kind, loc, 0,
+		     "contract predicate is false in constant expression"
+		     " (%.*s)",
+		     (int) TREE_STRING_LENGTH (message) - 1,
+		     TREE_STRING_POINTER (message));
+  else
+    emit_diagnostic (kind, loc, 0,
+		     "contract predicate is false in constant expression");
+}
+
+/* Diagnose the violation of contract STMT just found, in CTX, during the
+   evaluation cxx_eval_outermost_constant_expr repeats once an evaluation
+   that recorded contract violations has completed as a constant.  NON_CONST
+   and EXCEPTION are as for emit_contract_violation_diagnostic.  Returns true
+   if the violation makes the evaluation ill-formed (a terminating
+   semantic).  */
+
+static bool
+check_for_failed_contracts (const constexpr_ctx *ctx, tree stmt,
+			    bool non_const, tree exception)
+{
+  constexpr_global_ctx *const global_ctx = ctx->global;
+  if (!flag_contracts)
+    return false;
+
+  /* [intro.compliance.general]/2.3.4. */
+  /* [basic.contract.eval]/8. */
+  bool error = contract_constexpr_terminating_p (stmt);
+
+  /* The same assertion violated again in this evaluation is one violation.  */
+  if (global_ctx->contract_diagnosed.contains (stmt))
+    return error;
+  global_ctx->contract_diagnosed.safe_push (stmt);
+  /* Report at most constexpr_contract_violation_limit; count the rest.  */
+  if (global_ctx->contract_diagnosed.length ()
+      > constexpr_contract_violation_limit)
+    {
+      ++global_ctx->contract_extra_violations;
+      global_ctx->contract_unkept = true;
+      return error;
+    }
+  /* Nothing is reported while another diagnostic is being emitted: printing
+     the context of one can substitute template arguments again, and with
+     them evaluate the same expression again (GCC-1014).  Whatever that
+     evaluation finds was found, and reported, before.  */
+  if (global_dc->emitting_diagnostic_p ())
+    {
+      global_ctx->contract_unkept = true;
+      return error;
+    }
+  /* One construct can be constant-evaluated, and diagnosed, more than once,
+     so a violation already reported for this assertion in this construct is
+     not reported again.  */
+  unsigned subst = contract_report_substitution ();
+  int fn_uid = (subst || !current_function_decl
+		? 0 : DECL_UID (current_function_decl));
+  bool keep = global_ctx->contract_constant_trial;
+  contract_report_key key = { EXPR_LOCATION (stmt),
+			      global_ctx->contract_outer_loc, fn_uid, subst,
+			      contract_in_substitution_p () };
+  bool found = false, found_kept = false;
+  for (const contract_report_key &k : reported_contract_violations)
+    if (k == key)
+      {
+	found = true;
+	found_kept |= k.kept;
+      }
+  /* Nor is one a contract_trial::constant trial (or a substitution)
+     reported in the same call.  */
+  bool have_call = call_stack.length () > global_ctx->contract_call_base;
+  contract_report_key ckey = key;
+  if (have_call)
+    {
+      ckey.outer_loc
+	= EXPR_LOCATION (call_stack[global_ctx->contract_call_base]);
+      for (const contract_report_key &k : contract_constant_trial_reports)
+	if (k == ckey)
+	  {
+	    found = true;
+	    found_kept |= k.kept;
+	  }
+    }
+  if (found || !key.kept)
+    global_ctx->contract_unkept |= !found_kept;
+  if (found)
+    return error;
+  if (have_call && keep)
+    contract_constant_trial_reports.safe_push (ckey);
+  reported_contract_violations.safe_push (key);
+
+  location_t loc = EXPR_LOCATION (stmt);
+  tree cond = CONTRACT_CONDITION (stmt);
+  loc = cp_expr_loc_or_loc (cond, loc);
+  enum diagnostics::kind kind
+    = error ? diagnostics::kind::error : diagnostics::kind::warning;
+
+  auto_diagnostic_group d;
+  emit_contract_violation_diagnostic (kind, loc, stmt, non_const, exception);
+  if (exception)
+    return error;
+
+  /* Explain what went wrong by evaluating the predicate again, in CTX and
+     not quietly.  That evaluation, too, leaves nothing modified.  */
+  predicate_rollback rb (global_ctx);
+  constexpr_ctx diag_ctx = *ctx;
+  diag_ctx.quiet = false;
+
+  /* [basic.contract.eval]/7.3 */
+  if (non_const)
+    {
       if (error)
 	{
-	  bool nc = false, ov = false; tree jmp = NULL_TREE;
-	  cxx_eval_constant_expression (ctx, cond, vc_prvalue, &nc, &ov, &jmp);
-	  gcc_checking_assert (nc||ov||jmp);
+	  bool nc = false, ov = false;
+	  tree jmp = NULL_TREE;
+	  unsigned heap_start = global_ctx->heap_vars.length ();
+	  cxx_eval_constant_expression (&diag_ctx, cond, vc_prvalue,
+					&nc, &ov, &jmp);
+	  tree leaked = NULL_TREE;
+	  if (throws (&jmp))
+	    discard_contract_predicate_exception (&diag_ctx, jmp, heap_start);
+	  else if ((leaked
+		    = discard_contract_predicate_allocations (&diag_ctx,
+							      heap_start)))
+	    inform (DECL_SOURCE_LOCATION (leaked),
+		    "storage allocated here by the predicate is not "
+		    "deallocated");
+	  gcc_checking_assert (nc || ov || jmp || leaked);
 	}
       return error;
     }
 
-  /* Otherwise, the evaluation was const, but determined to be false.  */
-  emit_diagnostic (kind, loc, 0,
-		   "contract predicate is false in constant expression");
-  /* Workaround: Avoid redundant "in expansion of macro".  */
+  /* Otherwise, the evaluation was const, but determined to be false.
+     Workaround: Avoid redundant "in expansion of macro".  */
   loc = linemap_resolve_location (line_table, loc,
 				  LRK_SPELLING_LOCATION, NULL);
-  diagnose_failing_condition (cond, loc, /*show_expr*/true, ctx);
+  diagnose_failing_condition (cond, loc, /*show_expr*/true, &diag_ctx);
   return error;
+}
+
+/* Set by cxx_eval_outermost_constant_expr just before it repeats an
+   evaluation to diagnose contract violations, and consumed by that repeated
+   call.  */
+static bool contract_diagnose_next;
+
+/* Set with contract_diagnose_next when the evaluation repeated is a
+   contract_trial::constant trial or a manifestly constant evaluation in the
+   immediate context of a substitution.  */
+static bool contract_constant_trial_next;
+
+/* Set by the repeated evaluation: true if every contract violation it found
+   had been found before in a substitution, which kept its value, as when the
+   instantiation of a function template's definition substitutes a
+   signature again (see contract_report_key).  */
+static bool contract_repeat_kept;
+
+/* The kind of trial the outermost evaluations begun now are, set by a
+   contract_trial_sentinel.  */
+static contract_trial contract_trial_next = contract_trial::none;
+
+contract_trial_sentinel::contract_trial_sentinel (contract_trial kind)
+  : saved (contract_trial_next)
+{
+  contract_trial_next = kind;
+}
+
+contract_trial_sentinel::~contract_trial_sentinel ()
+{
+  contract_trial_next = saved;
 }
 
 /* ALLOW_NON_CONSTANT is false if T is required to be a constant expression.
@@ -12023,6 +12445,15 @@ cxx_eval_outermost_constant_expr (tree t, bool allow_non_constant,
 {
   auto_timevar time (TV_CONSTEXPR);
 
+  bool contract_diagnose = contract_diagnose_next;
+  contract_diagnose_next = false;
+  bool contract_constant_trial = contract_constant_trial_next;
+  contract_constant_trial_next = false;
+  /* An evaluation this one begins is not part of the trial.  */
+  const contract_trial trial = contract_trial_next;
+  temp_override<contract_trial> trial_scope (contract_trial_next,
+					     contract_trial::none);
+
   bool non_constant_p = false;
   bool overflow_p = false;
 
@@ -12033,6 +12464,10 @@ cxx_eval_outermost_constant_expr (tree t, bool allow_non_constant,
     }
 
   constexpr_global_ctx global_ctx;
+  global_ctx.contract_outer_loc = cp_expr_loc_or_input_loc (t);
+  global_ctx.contract_diagnose = contract_diagnose;
+  global_ctx.contract_call_base = call_stack.length ();
+  global_ctx.contract_constant_trial = contract_constant_trial;
   constexpr_ctx ctx = { &global_ctx, NULL, NULL, NULL, NULL, NULL, NULL,
 			allow_non_constant, strict,
 			!allow_non_constant ? mce_true : manifestly_const_eval };
@@ -12293,62 +12728,108 @@ cxx_eval_outermost_constant_expr (tree t, bool allow_non_constant,
   if (!non_constant_p && overflow_p)
     non_constant_p = true;
 
-  /* If allow_non_constant, we delay diagnosing contracts until we know
-     that the expression is otherwise constant.
+  /* We delay diagnosing contracts until we know that the expression is
+     otherwise constant, even if !allow_non_constant: violations recorded
+     during an evaluation that is not constant anyway are not reported, and
+     the predicates are evaluated at run time.
 
      Various constexpr contract violation scenarios:
-     * MCE, non-SFINAE, terminating: diagnose and mark non-constant
-       during evaluation
-     * MCE, non-SFINAE, non-terminating: diagnose during evaluation
-     * MCE, SFINAE, terminating: diagnose in repeated eval, return
-       error_mark_node for SFINAE
-     * MCE, SFINAE, non-terminating: diagnose in repeated eval
-     * non-MCE: diagnose in repeated eval, set non-constant so run-time
-       violation handler also sees the violation
+     * MCE, terminating: diagnose in repeated eval, return error_mark_node
+     * MCE, non-terminating: diagnose in repeated eval
+     * non-MCE: set non-constant without a diagnostic, so the run-time
+       violation handler sees the violation ([basic.contract.eval]: only a
+       violation in a manifestly constant-evaluated context makes the
+       program ill-formed)
+     * a contract_trial::non_constant trial: as non-MCE
+     * a contract_trial::quiet trial: no diagnostic; return error_mark_node
+       if terminating, as the repeated eval does
+     * a contract_trial::constant trial: diagnose in repeated eval, return
+       this eval's value (a contract never makes it non-constant)
+     * MCE in the immediate context of a substitution of template arguments:
+       as a contract_trial::constant trial, so that the substitution never
+       fails because of a contract and the semantic never changes which
+       candidate overload resolution chooses
+     * MCE whose every violation was reported before in a substitution (the
+       instantiation of a function template's definition substituting its
+       signature again): likewise
 
      For MCE+terminating, the necessary semantics are just a hard error; what
      happens after that is error-recovery.
 
-     In the non-SFINAE (!allow_non_constant) case I think it's clearly
-     preferable to stop evaluation after the violation, which we do by marking
-     the evaluation non-constant.  We could work harder to return
-     error_mark_node instead like the SFINAE case below, but that seems
-     unnecessary.
+     The repeated evaluation goes on past a terminating violation, so that
+     every violation is reported.  It is quiet, so that nothing but the
+     contract violations are diagnosed a second time; they are
+     diagnosed in it regardless.  With every predicate evaluated under a
+     predicate_rollback, it computes exactly what this one did.
 
      The allow_non_constant case is trickier, because that expresses both
      actual SFINAE and cases like finish_static_assert where we do one trial
      evaluation to see if it's constant, and then another to get the actual
-     error if needed.  So if we set non_constant_p like for the
-     !allow_non_constant case, we get SFINAE consistent with
-     e.g. _GLIBCXX_ASSERT_FAIL, but we get redundant errors with static_assert.
-     We can finesse it a bit more by returning error_mark_node, which
-     finish_static_assert distinguishes from non-constant.
+     error if needed.  Outside a substitution we return error_mark_node,
+     which finish_static_assert distinguishes from non-constant, to avoid
+     redundant errors there; in one, the value, so that the violation is
+     reported but the substitution succeeds.
 
      ??? cp_fold_immediate_r should change to follow the finish_static_assert
      pattern (using maybe_constant_value instead of cxx_constant_value for the
      trial evaluation) once the consteval-only values overhaul goes in.  */
 
-  if (!non_constant_p && allow_non_constant
-      && global_ctx.contract_statement)
+  if (!non_constant_p && global_ctx.contract_statement)
     {
-      /* Repeat evaluation to get cx_call_context for the diagnostic or
-	 perform any modifications we didn't allow the first time.  */
-      r = cxx_eval_outermost_constant_expr (t, /*allow*/false, strict,
-					    manifestly_const_eval,
-					    constexpr_dtor, object);
-      bool term = contract_terminating_p (global_ctx.contract_statement);
-      if (!term && ctx.manifestly_const_eval != mce_true)
-	/* We're observing and not MCE, treat the evaluation as non-constant so
-	   we observe it again at runtime.  */
-	non_constant_p = true;
-      else if (term && !TREE_CONSTANT (r))
-	/* Substitution failure (see discussion above).  We check TREE_CONSTANT
-	   to handle the case where in the trial evaluation we set
-	   contract_condition_non_const due to modifications we needed to
-	   ignore, but on reevaluation the contract is satisfied.  */
-	return error_mark_node;
+      bool term
+	= contract_constexpr_terminating_p (global_ctx.contract_statement);
+      if (contract_diagnose)
+	{
+	  /* This is the repeated evaluation.  */
+	  contract_repeat_kept = !global_ctx.contract_unkept;
+	  if (global_ctx.contract_extra_violations == 1)
+	    inform (EXPR_LOCATION (global_ctx.contract_statement),
+		    "and 1 more contract violation not shown");
+	  else if (global_ctx.contract_extra_violations)
+	    inform (EXPR_LOCATION (global_ctx.contract_statement),
+		    "and %u more contract violations not shown",
+		    global_ctx.contract_extra_violations);
+	  if (term)
+	    return error_mark_node;
+	}
+      else if (ctx.manifestly_const_eval != mce_true
+	       || trial == contract_trial::non_constant)
+	{
+	  /* Treat it as non-constant so the violation is still detectable
+	     at run time.  */
+	  gcc_checking_assert (allow_non_constant);
+	  return t;
+	}
+      else if (trial == contract_trial::quiet)
+	{
+	  if (term)
+	    return error_mark_node;
+	}
       else
-	return r;
+	{
+	  /* Repeat evaluation to get cx_call_context for the diagnostic.  */
+	  if (constexpr_dtor)
+	    /* As it was on entry, which the repeated evaluation checks.  */
+	    DECL_INITIALIZED_BY_CONSTANT_EXPRESSION_P (object) = true;
+	  contract_diagnose_next = true;
+	  contract_constant_trial_next = (trial == contract_trial::constant
+					  || contract_in_substitution_p ());
+	  contract_repeat_kept = false;
+	  tree value = r;
+	  r = cxx_eval_outermost_constant_expr (t, /*allow*/true, strict,
+						ctx.manifestly_const_eval,
+						constexpr_dtor, object);
+	  if (trial == contract_trial::constant
+	      || contract_in_substitution_p ()
+	      || contract_repeat_kept)
+	    /* This evaluation's value, whatever the violations.  */
+	    r = value;
+	  else if (term)
+	    /* Ill-formed (see discussion above).  */
+	    return error_mark_node;
+	  else
+	    return r;
+	}
     }
 
   /* Unshare the result.  */

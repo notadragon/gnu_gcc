@@ -35,7 +35,12 @@ void handle_contract_violation(const std::contracts::contract_violation& violati
 struct X
 {
 
-    X(const int x) noexcept post(x>1) try // { dg-warning "false" "" { target implicit_constexpr } }
+    // x in main is an automatic variable, so its initialization is not
+    // manifestly constant-evaluated and the false postcondition is a run-time
+    // violation only: no diagnostic, even when -fimplicit-constexpr makes
+    // the constructor constexpr (GCC-1012; the -implicit-constexpr.C
+    // variant runs that).
+    X(const int x) noexcept post(x>1) try // { dg-bogus "predicate is false" }
     {
        int i = 1;
     }

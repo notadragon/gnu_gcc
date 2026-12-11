@@ -9592,6 +9592,44 @@ extern tree cxx_constant_init			(tree, tree = NULL_TREE);
 extern tree maybe_constant_value		(tree, tree = NULL_TREE, mce_value = mce_unknown);
 extern tree maybe_constant_init			(tree, tree = NULL_TREE, bool = false);
 extern tree maybe_constant_init			(tree, tree, mce_value);
+
+/* How an outermost constant evaluation treats the contract violations it
+   records when it is a trial: it decides something about an expression
+   whose own evaluation is not manifestly constant-evaluated, or is
+   performed again where it is.  */
+enum class contract_trial
+{
+  /* Not a trial: as the evaluation's manifestly_const_eval says (and in
+     the immediate context of a substitution of template arguments, as for
+     constant, so that the substitution never fails because of a
+     contract).  */
+  none,
+  /* Not diagnosed, and the result is what it would be if they were (an
+     error_mark_node for a terminating violation): wherever the expression is
+     manifestly constant-evaluated, it is evaluated, and diagnosed, again.  */
+  quiet,
+  /* Not diagnosed, and the evaluation is not constant, as if it were not
+     manifestly constant-evaluated: the predicates are evaluated at run
+     time.  */
+  non_constant,
+  /* Diagnosed as in a manifestly constant-evaluated evaluation, but the
+     result is the value reached even for a terminating violation: a contract
+     never makes the expression non-constant.  An evaluation of the same
+     call afterwards -- that of the construct the trial evaluated a part of,
+     say -- does not report them again.  */
+  constant
+};
+
+/* Makes the outermost constant evaluations begun while it is in scope a
+   trial of kind KIND, but not the evaluations those begin.  */
+class contract_trial_sentinel
+{
+  contract_trial saved;
+public:
+  contract_trial_sentinel (contract_trial kind);
+  ~contract_trial_sentinel ();
+};
+
 extern tree fold_non_dependent_expr		(tree,
 						 tsubst_flags_t = tf_warning_or_error,
 						 bool = false, tree = NULL_TREE);

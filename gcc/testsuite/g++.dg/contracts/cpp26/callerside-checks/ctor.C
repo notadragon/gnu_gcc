@@ -5,8 +5,13 @@
 
 struct X
 {
+    // x in main is an automatic variable, so its initialization is not
+    // manifestly constant-evaluated and the false precondition is a
+    // run-time violation only: no diagnostic, even when
+    // -fimplicit-constexpr makes the constructor constexpr (GCC-1012; the
+    // -implicit-constexpr.C variant runs that).
     X (int x) noexcept
-     pre (x>1)			// { dg-error "false" "" { target implicit_constexpr } }
+     pre (x>1)			// { dg-bogus "predicate is false" }
     {
       try {
        int i = 1;

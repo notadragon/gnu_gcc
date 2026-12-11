@@ -14441,7 +14441,18 @@ set_up_extended_ref_temp (tree decl, tree expr, vec<tree, va_gc> **cleanups,
 
   /* If the initializer is constant, put it in DECL_INITIAL so we get
      static initialization and use in constant expressions.  */
-  init = maybe_constant_init (expr, var, /*manifestly_const_eval=*/true);
+  {
+    /* As in store_init_value, that initialization is manifestly
+       constant-evaluated only if DECL's is.  Otherwise a contract violation
+       makes the temporary's initialization dynamic, without a diagnostic,
+       and its predicates are evaluated at run time
+       ([basic.contract.eval]).  */
+    contract_trial_sentinel ct (decl_maybe_constant_var_p (decl)
+				|| TREE_STATIC (var)
+				? contract_trial::none
+				: contract_trial::non_constant);
+    init = maybe_constant_init (expr, var, /*manifestly_const_eval=*/true);
+  }
   /* As in store_init_value.  */
   init = cp_fully_fold (init);
   if (TREE_CONSTANT (init))
