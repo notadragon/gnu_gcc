@@ -1,5 +1,5 @@
-// Test constexpr modifications from a checked contract.
-// { dg-additional-options -fcontracts }
+// A checked contract's modifications are undone once its value is known.
+// { dg-additional-options "-fcontracts -Wno-c++26-extensions" }
 // { dg-do compile { target c++14 } }
 
 struct A
@@ -14,4 +14,4 @@ constexpr int g() {
   A a { };
   return f(a);
 }
-static_assert (g() == 42, "");
+static_assert (g() == 0, "");
