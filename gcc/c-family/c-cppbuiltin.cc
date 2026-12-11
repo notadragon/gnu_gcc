@@ -1185,6 +1185,8 @@ c_cpp_builtins (cpp_reader *pfile)
 	cpp_define (pfile, "__cpp_contracts_requires=202612L");
       if (flag_contracts && flag_contracts_p4298)
 	cpp_define (pfile, "__cpp_contracts_nonthrowing_semantics=202612L");
+      if (flag_contracts && flag_contracts_p4301)
+	cpp_define (pfile, "__cpp_contracts_report=202612L");
       if (flag_contracts && flag_contracts_p4405)
 	cpp_define (pfile, "__cpp_contracts_prove=202612L");
       /* P4299's keywords, _Pre, _Post and _ContractAssert, are usable in C++
