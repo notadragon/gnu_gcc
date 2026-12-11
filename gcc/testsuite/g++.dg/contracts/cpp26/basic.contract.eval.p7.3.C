@@ -11,5 +11,5 @@ consteval void foo( auto x ) pre ( runtime_check () ) {}
 // { dg-error {contract condition is not constant} "" { target *-*-* } .-1 }
 // { dg-message {runtime_check} "" { target *-*-* } .-2 }
 int main() {
-  foo( 42 ); // { dg-error {call to consteval function 'foo<int>\(42\)' is not a constant expression} }
+  foo( 42 ); // { dg-bogus {call to consteval function} "a contract violation does not make it not a constant (E243 (2a))" }
 }

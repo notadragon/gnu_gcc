@@ -89,6 +89,11 @@ struct cp_fold_data
   hash_set<tree> pset;
   fold_flags_t flags;
   tree decl;
+  /* True while cp_fold_immediate_r walks the predicate of a precondition or
+     postcondition of the function: those are not its function-body, so an
+     immediate-escalating expression there does not escalate it
+     (DECISIONS.md E243 (1a)).  */
+  bool in_function_contract = false;
   cp_fold_data (fold_flags_t flags, tree decl = NULL_TREE)
     : flags (flags), decl (decl)
   {
@@ -1495,6 +1500,18 @@ cp_fold_immediate_r (tree *stmt_p, int *walk_subtrees, void *data_)
 	}
       *walk_subtrees = 0;
       return NULL_TREE;
+    case PRECONDITION_STMT:
+    case POSTCONDITION_STMT:
+      if (!data->pset.add (stmt) && !data->in_function_contract)
+	{
+	  data->in_function_contract = true;
+	  tree r = cp_walk_tree (&CONTRACT_CONDITION (stmt),
+				 cp_fold_immediate_r, data_, nullptr);
+	  data->in_function_contract = false;
+	  *walk_subtrees = 0;
+	  return r;
+	}
+      return NULL_TREE;
     case IF_STMT:
       if (IF_STMT_CONSTEVAL_P (stmt))
 	{
@@ -1538,7 +1555,14 @@ cp_fold_immediate_r (tree *stmt_p, int *walk_subtrees, void *data_)
      not need to produce a constant expression.  */
   if (DECL_IMMEDIATE_FUNCTION_P (decl))
     {
-      tree e = cxx_constant_value (stmt, tf_none);
+      /* A contract violation in the invocation does not make it
+	 immediate-escalating (DECISIONS.md E243 (2a), E225): it is
+	 diagnosed, and the invocation keeps its value.  */
+      tree e;
+      {
+	contract_trial_sentinel cts (contract_trial::constant);
+	e = cxx_constant_value (stmt, tf_none);
+      }
       const bool imm_const_p = consteval_only_p (e);
       /* [expr.const.imm]/2: A potentially evaluated expression or conversion
 	 is immediate-escalating if it is neither initially in an immediate
@@ -1554,7 +1578,8 @@ cp_fold_immediate_r (tree *stmt_p, int *walk_subtrees, void *data_)
 		return id(t);
 	      }
 	    where id (consteval) causes f<int> to be promoted.  */
-	  if (immediate_escalating_function_p (current_function_decl))
+	  if (!data->in_function_contract
+	      && immediate_escalating_function_p (current_function_decl))
 	    promote_function_to_consteval (current_function_decl);
 	  else if (complain & tf_error)
 	    {

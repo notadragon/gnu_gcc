@@ -2021,6 +2021,44 @@ diagnose_uncaught_exception (location_t loc, const constexpr_ctx *ctx, tree exc)
     }
 }
 
+/* The predicate of a contract assertion exited via exception EXC during
+   constant evaluation, which is a contract violation ([basic.contract.eval]).
+   The exception is not caught anywhere in the enclosing evaluation, so end
+   it here: free every heap object the predicate allocated and left live --
+   EXC itself and whatever it owns -- and drop it from the uncaught
+   exceptions, so the enclosing evaluation neither sees the exception nor
+   reports the storage as never deallocated.  HEAP_START is the number of
+   heap objects there were when the predicate's evaluation began.  Return
+   what to report: a TREE_LIST whose TREE_VALUE is EXC's type and whose
+   TREE_PURPOSE is its what () string, when the evaluation is manifestly
+   constant-evaluated (so the violation can be reported) and one can be
+   had.  */
+
+/* Free every heap object a contract predicate allocated during constant
+   evaluation and left live, HEAP_START being the number of heap objects
+   there were when its evaluation began, so that the enclosing evaluation
+   does not report the storage as never deallocated.  Return the first such
+   object, or NULL_TREE if there was none.  */
+
+static tree
+discard_contract_predicate_allocations (const constexpr_ctx *ctx,
+					unsigned heap_start)
+{
+  tree first = NULL_TREE;
+  unsigned i;
+  tree var;
+  FOR_EACH_VEC_ELT_FROM (ctx->global->heap_vars, i, var, heap_start)
+    if (DECL_NAME (var) != heap_deleted_identifier)
+      {
+	if (!first)
+	  first = var;
+	DECL_NAME (var) = heap_deleted_identifier;
+	ctx->global->destroy_value (var);
+	ctx->global->heap_dealloc_count++;
+      }
+  return first;
+}
+
 /* Kinds of __cxa_* functions (and a few other EH related ones) we handle as
    magic constexpr functions for C++26.  */
 
@@ -3265,8 +3303,23 @@ cxx_eval_builtin_function_call (const constexpr_ctx *ctx, tree t, tree fun,
 	{
 	  bool dummy1 = false, dummy2 = false;
 	  tree jmp_target = NULL_TREE;
-	  arg = cxx_eval_constant_expression (&new_ctx, arg, vc_prvalue,
-					      &dummy1, &dummy2, &jmp_target);
+	  /* __builtin_constant_p evaluates its operand speculatively: a
+	     contract violation found there is not reported, and makes the
+	     operand not a constant, as anything else that is not a constant
+	     expression would.  */
+	  if (bi_const_p)
+	    {
+	      contract_report_tracker crt (ctx->global);
+	      ctx->global->contract_statement = NULL_TREE;
+	      arg = cxx_eval_constant_expression (&new_ctx, arg, vc_prvalue,
+						  &dummy1, &dummy2,
+						  &jmp_target);
+	      if (ctx->global->contract_statement && !jmp_target)
+		return fold_convert (TREE_TYPE (t), integer_zero_node);
+	    }
+	  else
+	    arg = cxx_eval_constant_expression (&new_ctx, arg, vc_prvalue,
+						&dummy1, &dummy2, &jmp_target);
 	  if (jmp_target)
 	    {
 	      *jump_target = jmp_target;
