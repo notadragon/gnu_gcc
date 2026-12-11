@@ -7197,6 +7197,10 @@ struct cp_declarator {
       /* If this is the name of a function, what kind of special
 	 function (if any).  */
       special_function_kind sfk;
+      /* A function-contract-specifier-seq following a declarator with no
+	 parameter list, which declares a function only through a typedef
+	 of function type; grokdeclarator decides.  */
+      tree contract_specifiers;
     } id;
     /* For functions.  */
     struct {

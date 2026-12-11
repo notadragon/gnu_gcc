@@ -1,6 +1,6 @@
 // Check that we do not ICE with debug + optimisation.
 // { dg-do run { target c++23 } }
-// { dg-additional-options "-fcontracts -fcontract-evaluation-semantic=observe -O -g" }
+// { dg-additional-options "-fcontracts -fcontract-evaluation-semantic=observe -O -g -Wno-c++26-extensions" }
 // { dg-skip-if "requires hosted libstdc++ for stdc++exp" { ! hostedlib } }
 
 int foo (const int i)

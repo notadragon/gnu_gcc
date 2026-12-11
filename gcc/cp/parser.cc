@@ -1953,6 +1953,7 @@ make_id_declarator (tree qualifying_scope, tree unqualified_name,
   declarator->u.id.qualifying_scope = qualifying_scope;
   declarator->u.id.unqualified_name = unqualified_name;
   declarator->u.id.sfk = sfk;
+  declarator->u.id.contract_specifiers = NULL_TREE;
   declarator->id_loc = id_location;
 
   return declarator;
@@ -14693,6 +14694,9 @@ cp_parser_statement (cp_parser* parser, tree in_statement_expr,
 	  statement = cp_parser_transaction_cancel (parser);
 	  break;
 	case RID_CONTASSERT:
+	  /* [[likely]] and [[unlikely]] may appertain to an assertion
+	     statement as to any other ([dcl.attr.likelihood]).  */
+	  std_attrs = process_stmt_hotness_attribute (std_attrs, attrs_loc);
 	  statement = cp_parser_contract_assert (parser, token);
 	  break;
 	default:
@@ -35081,6 +35085,21 @@ cp_parser_contract_assert (cp_parser *parser, cp_token *token)
   token = cp_lexer_consume_token (parser->lexer);
   location_t loc = token->location;
 
+  /* Contracts are a C++26 feature; -fcontracts accepts them in every
+     earlier mode, with this pedwarn for the standard spelling (the reserved
+     __contract_assert draws none).  */
+  if (cxx_dialect < cxx26 && id_equal (cont_assert, "contract_assert"))
+    pedwarn (loc, OPT_Wc__26_extensions,
+	     "contract assertions only available with %<-std=c++2c%> or "
+	     "%<-std=gnu++2c%>");
+
+  /* A naked function has no prologue or epilogue in which to evaluate an
+     assertion, and only basic asm may appear in its body.  */
+  if (current_function_decl
+      && lookup_attribute ("naked", DECL_ATTRIBUTES (current_function_decl)))
+    error_at (loc, "naked function %qD cannot contain an assertion statement",
+	      current_function_decl);
+
   location_t attrs_loc = cp_lexer_peek_token (parser->lexer)->location;
   tree std_attrs = cp_parser_std_attribute_spec_seq (parser);
   if (std_attrs)
@@ -35214,6 +35233,17 @@ cp_parser_function_contract_specifier (cp_parser *parser, bool defer)
   location_t loc = token->location;
   bool postcondition_p = id_equal (contract_name, "post");
 
+  /* Contracts are a C++26 feature; -fcontracts accepts them in every
+     earlier mode, with this pedwarn for the standard spellings (the reserved
+     __pre and __post, and P4299's _Pre and _Post, draw none).  */
+  if (cxx_dialect < cxx26
+      && token->type == CPP_NAME
+      && (id_equal (token->u.value, "pre")
+	  || id_equal (token->u.value, "post")))
+    pedwarn (loc, OPT_Wc__26_extensions,
+	     "contracts only available with %<-std=c++2c%> or "
+	     "%<-std=gnu++2c%>");
+
   location_t attrs_loc = cp_lexer_peek_token (parser->lexer)->location;
   tree std_attrs = cp_parser_std_attribute_spec_seq (parser);
   if (std_attrs)
@@ -35311,6 +35341,9 @@ cp_parser_function_contract_specifier (cp_parser *parser, bool defer)
       cp_expr condition = cp_parser_conditional_expression (parser);
       cp_token *end = cp_lexer_peek_token (parser->lexer);
       char *comment = cp_parser_contract_comment (first, end, end->location);
+      if (contract != error_mark_node)
+	check_result_name_unused (result);
+
       /* Build the contract.  */
       contract = grok_contract (contract_name, /*mode*/NULL_TREE, result,
 				condition, loc);
@@ -35372,6 +35405,24 @@ cp_parser_function_contract_specifier_seq (cp_parser *parser, bool defer)
     }
 
   return build_contract_specifiers (contract_specs);
+}
+
+/* A requires-clause written after a function-contract-specifier-seq,
+   where every grammar position puts it before the seq ([dcl.decl.general],
+   [class.mem.general], [expr.prim.lambda.general]): diagnose the order and
+   parse the clause, so that the rest of the declaration is read as
+   intended.  LAMBDA_P is as for cp_parser_requires_clause_opt.  Returns the
+   clause, or NULL_TREE when the next token does not begin one.  */
+
+static tree
+cp_parser_requires_clause_after_contracts (cp_parser *parser, bool lambda_p)
+{
+  if (!cp_lexer_next_token_is_keyword (parser->lexer, RID_REQUIRES))
+    return NULL_TREE;
+  error_at (cp_lexer_peek_token (parser->lexer)->location,
+	    "%<requires%> must appear before the function contract "
+	    "specifiers");
+  return cp_parser_requires_clause_opt (parser, lambda_p);
 }
 
 /* Diagnose and consume a function-contract-specifier-seq written somewhere

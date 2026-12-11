@@ -4,7 +4,7 @@
 // the identifier as the name of a result binding of the associated function. If a postcondition assertion has a
 // result-name-introducer and the return type of the function is cv void, the program is ill-formed.
 // { dg-do compile { target c++23 } }
-// { dg-additional-options "-fcontracts" }
+// { dg-additional-options "-fcontracts -Wno-c++26-extensions" }
 
 
 void f(const int i) post (r: i > 2); // { dg-error "function does not return a value to test" }

@@ -1,7 +1,7 @@
 // Test that there is no ICE with outlined contracts, caller side checks and
 // Nontrivial types in inlined precondition checks
 // { dg-do compile { target c++23 } }
-// { dg-options "-fcontracts -fcontracts-client-check=all" }
+// { dg-options "-fcontracts -fcontracts-client-check=all -Wno-c++26-extensions" }
 struct NonTrivial{
   NonTrivial(){};
   NonTrivial(const NonTrivial&){}

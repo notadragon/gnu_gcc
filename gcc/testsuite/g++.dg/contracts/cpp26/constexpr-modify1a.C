@@ -1,5 +1,5 @@
 // Test no constexpr modifications from an ignored contract.
-// { dg-additional-options "-fcontracts -fcontract-evaluation-semantic=ignore" }
+// { dg-additional-options "-fcontracts -fcontract-evaluation-semantic=ignore -Wno-c++26-extensions" }
 // { dg-do compile { target c++14 } }
 
 struct A

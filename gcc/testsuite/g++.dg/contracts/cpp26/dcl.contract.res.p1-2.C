@@ -10,7 +10,7 @@
 //
 // check that the return value has correct const qualification
 // { dg-do compile { target c++23 } }
-// { dg-additional-options "-fcontracts" }
+// { dg-additional-options "-fcontracts -Wno-c++26-extensions" }
 
 
 #include <type_traits>

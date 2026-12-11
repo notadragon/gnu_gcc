@@ -275,6 +275,12 @@ init_reswords (void)
 	set_identifier_kind (id, cik_keyword);
     }
 
+  /* contract_assert is reserved from C++26 on, and in every language mode
+     when -fcontracts asks for contracts.  */
+  if (flag_contracts && cxx_dialect < cxx26)
+    set_identifier_kind (get_identifier ("contract_assert"), cik_keyword);
+
+
   for (i = 0; i < NUM_INT_N_ENTS; i++)
     {
       char name[50];

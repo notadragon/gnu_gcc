@@ -1,6 +1,6 @@
 // check that we do not ICE with an empty nontrivial parameter
 // { dg-do run { target c++23 } }
-// { dg-additional-options "-fcontracts -fcontract-checks-outlined" }
+// { dg-additional-options "-fcontracts -fcontract-checks-outlined -Wno-c++26-extensions" }
 // { dg-skip-if "requires hosted libstdc++ for stdc++exp" { ! hostedlib } }
 
 struct NTClass {

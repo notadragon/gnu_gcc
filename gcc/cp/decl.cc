@@ -12873,6 +12873,14 @@ grokfndecl (tree ctype,
       if (funcdef_flag)
 	error_at (location,
 		  "deduction guide %qD must not have a function body", decl);
+      /* [temp.deduct.guide] has no function-contract-specifier-seq.  */
+      if (contract_specifiers)
+	{
+	  error_at (EXPR_LOCATION (TREE_VEC_ELT (contract_specifiers, 0)),
+		    "deduction guide %qD cannot have a "
+		    "function-contract-specifier", decl);
+	  contract_specifiers = NULL_TREE;
+	}
     }
   else if (IDENTIFIER_ANY_OP_P (DECL_NAME (decl))
 	   && !grok_op_properties (decl, /*complain=*/true))
@@ -14579,6 +14587,14 @@ grokdeclarator (const cp_declarator *declarator,
 	  {
 	    tree qualifying_scope = id_declarator->u.id.qualifying_scope;
 	    tree decl = id_declarator->u.id.unqualified_name;
+	    /* A seq the parser could not place on a parameter list: the
+	       declaration may still declare a function, through a typedef of
+	       function type, and the check below says if it does not.  */
+	    if (flag_contracts)
+	      contract_specifiers
+		= contract_specifiers_concat
+		    (contract_specifiers,
+		     id_declarator->u.id.contract_specifiers);
 	    if (!decl)
 	      break;
 	    if (qualifying_scope)

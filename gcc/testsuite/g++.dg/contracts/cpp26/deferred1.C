@@ -1,7 +1,7 @@
 // This case should be diagnosed, but we do not handl deferred contracts properly at the moment.
 // For now, diagnose that we at least don't accidentally merge the contracts
 // { dg-do run { target c++23 } }
-// { dg-additional-options "-fcontracts -g3" }
+// { dg-additional-options "-fcontracts -g3 -Wno-c++26-extensions" }
 // { dg-skip-if "requires hosted libstdc++ for stdc++exp" { ! hostedlib } }
 #include <cassert>
 struct contract

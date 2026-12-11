@@ -4,7 +4,7 @@
 // assertion of a destructor and overload resolution selects a non-static member function, the call is
 // ill-formed;
 // { dg-do compile { target c++23 } }
-// { dg-additional-options "-fcontracts" }
+// { dg-additional-options "-fcontracts -Wno-c++26-extensions" }
 
 struct S{
   bool f();

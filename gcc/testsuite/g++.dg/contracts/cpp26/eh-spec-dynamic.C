@@ -1,6 +1,6 @@
 // PR c++/127173
 // { dg-do compile { target { c++11 && c++14_down } } }
-// { dg-additional-options "-fcontracts -Wno-deprecated" }
+// { dg-additional-options "-fcontracts -Wno-deprecated -Wno-c++26-extensions" }
 
 int f (int x) throw (int) pre (x > 0)
 {

@@ -8,7 +8,7 @@
 //
 // { dg-do compile { target { c++23 && { ! hostedlib } } } }
 // { dg-do run     { target { c++23 && hostedlib } } }
-// { dg-additional-options "-fcontracts -fcontract-evaluation-semantic=enforce" }
+// { dg-additional-options "-fcontracts -fcontract-evaluation-semantic=enforce -Wno-c++26-extensions" }
 
 int live = 0;
 

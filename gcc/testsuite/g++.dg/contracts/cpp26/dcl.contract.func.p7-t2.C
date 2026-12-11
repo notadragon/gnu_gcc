@@ -4,7 +4,7 @@
 // that parameter and the corresponding parameter on all declarations of f shall have const type
 // These tests instantiate templates with a const type.
 // { dg-do compile { target c++23 } }
-// { dg-additional-options "-fcontracts" }
+// { dg-additional-options "-fcontracts -Wno-c++26-extensions" }
 #include <type_traits>
 struct NTClass {
     NTClass(){};

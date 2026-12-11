@@ -1,5 +1,5 @@
 // { dg-do compile { target c++23 } }
-// { dg-additional-options "-fcontracts -fcontract-evaluation-semantic=observe" }
+// { dg-additional-options "-fcontracts -fcontract-evaluation-semantic=observe -Wno-c++26-extensions" }
 
 void gfn3(int n) pre (n > 0 );
 

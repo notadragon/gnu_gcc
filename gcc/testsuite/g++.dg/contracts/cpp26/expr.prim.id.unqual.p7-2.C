@@ -5,7 +5,7 @@
 // (7.3) — a structured binding of type T whose corresponding variable is declared outside of C,
 // then the type of the expression is const T
 // { dg-do compile { target c++23 } }
-// { dg-additional-options "-fcontracts -fcontract-evaluation-semantic=enforce -O" }
+// { dg-additional-options "-fcontracts -fcontract-evaluation-semantic=enforce -O -Wno-c++26-extensions" }
 
 struct S{
   S(){};
