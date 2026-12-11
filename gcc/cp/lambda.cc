@@ -1182,6 +1182,14 @@ maybe_add_lambda_conv_op (tree type)
 {
   bool nested = (cfun != NULL);
   bool nested_def = decl_function_context (TYPE_MAIN_DECL (type));
+  /* A member function's contract specifier is parsed once its class is
+     complete, with current_function_decl naming the function but no cfun
+     (cp_parser_late_contracts).  Unless nested, the finish_function calls
+     below clear current_function_decl; restore it, or the rest of the
+     specifier is parsed outside the function: a postcondition's result
+     binding is then not the function's, and is not remapped into an
+     outlined check function.  */
+  auto cfd = make_temp_override (current_function_decl);
   tree callop = lambda_function (type);
   tree lam = CLASSTYPE_LAMBDA_EXPR (type);
 
