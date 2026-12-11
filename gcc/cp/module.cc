@@ -8602,8 +8602,9 @@ trees_out::decl_value (tree decl, depset *dep)
 	 initializer, so don't build dependencies for them here; any deps
 	 we need should be acquired during write_definition (possibly
 	 indirectly).  */
-      auto *attach_vec = keyed_table->get (inner);
-      unsigned num = attach_vec->length ();
+      auto *attach_vec = keyed_table ? keyed_table->get (inner) : nullptr;
+      /* Do not assume an entry: with none there is nothing to stream.  */
+      unsigned num = attach_vec ? attach_vec->length () : 0;
       u (num);
       for (unsigned ix = 0; ix != num; ix++)
 	{
@@ -11692,6 +11693,14 @@ trees_out::get_merge_kind (tree decl, depset *dep)
 
 	    if (has_definition (ctx))
 	      mk = MK_local_type;
+	    else if (LAMBDA_TYPE_P (TREE_TYPE (decl))
+		     && !LAMBDA_TYPE_EXTRA_SCOPE (TREE_TYPE (decl)))
+	      /* A lambda in a contract of a declaration that is not a
+		 definition has the function as its context but no mangling
+		 scope, so it is keyed to nothing (GCC-1024); like a lambda
+		 attached to no mangling scope at namespace scope, it is
+		 TU-local and cannot be deduplicated.  */
+	      mk = MK_unique;
 	    else
 	      /* We're not providing a definition of the context to key
 		 the local type into; use the keyed map instead.  */
@@ -12047,8 +12056,9 @@ trees_out::key_mergeable (int tag, merge_kind mk, tree decl, tree inner,
 	    tree scope = get_keyed_decl_scope (inner);
 	    gcc_checking_assert (scope);
 
-	    auto *root = keyed_table->get (scope);
-	    unsigned ix = root->length ();
+	    auto *root = keyed_table ? keyed_table->get (scope) : nullptr;
+	    /* None recorded for SCOPE: not found, as below.  */
+	    unsigned ix = root ? root->length () : 0;
 	    /* If we don't find it, we'll write a really big number
 	       that the reader will ignore.  */
 	    while (ix--)
